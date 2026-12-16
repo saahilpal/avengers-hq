@@ -103,8 +103,8 @@ Encourage open, direct challenge. When Assurance blocks work, Nick Fury reviews 
 Zero fabrication; human authority on all destructive/external/install actions; independent Assurance veto power; strict untrusted-input quarantine; Plan → Execute → Verify → Quit discipline.
 
 ## 14. Approved Skills & Repo-Scoped Memory Path
-- **Approved Skills:** None live yet (proposals staged in `.team/proposals/`).
-- **Repo-Scoped Memory Path:** `.agents/memory/fury.md` (inside each attached target repo).
+- **Live Department Weapons:** `.agents/leadership/skills/fury-command/SKILL.md`, `.agents/skills/avengers-orchestrator/SKILL.md` (linked into `.agents/skills/` on `avengers assemble`).
+- **Repo-Scoped Memory Path:** `.hq/memory/fury.md` in attached repos (`.agents/memory/fury.md` in Central HQ, max 200 lines).
 
 ## 15. Activation Status
 `active`

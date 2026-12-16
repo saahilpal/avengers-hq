@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Marvels HQ — Weekly Self-Improvement Trigger
+# Avengers HQ — Weekly Self-Improvement Trigger
 # Validates HQ integrity and stages a weekly refresh brief in .team/inbox/.
 # Never installs packages/skills or pushes to main automatically (human approval required).
 set -euo pipefail

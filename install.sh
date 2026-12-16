@@ -17,7 +17,9 @@ else
   HQ_ROOT="$DEFAULT_HQ"
   if [ -d "$HQ_ROOT/.git" ]; then
     echo "Updating existing Avengers HQ at $HQ_ROOT..."
-    git -C "$HQ_ROOT" pull --ff-only
+    if ! git -C "$HQ_ROOT" pull --ff-only; then
+      echo "Warning: git pull --ff-only failed (local changes in $HQ_ROOT); keeping local copy." >&2
+    fi
   else
     echo "Cloning Avengers HQ into $HQ_ROOT..."
     git clone "$REPO_URL" "$HQ_ROOT"

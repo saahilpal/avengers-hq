@@ -1,0 +1,178 @@
+"""DAG Board with sidecar flock + SHA-256 CAS + atomic replace, plus lock-free Maildir inbox."""
+
+import fcntl
+import hashlib
+import os
+import time
+import uuid
+
+from .contracts import ToolResult, resolve_state_dir
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _atomic_write(path: str, content: str) -> None:
+    tmp = f"{path}.tmp.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(content)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def _parse_rows(lines: list[str]) -> list[list[str]]:
+    rows = []
+    for l in lines:
+        if (
+            l.startswith("|")
+            and not l.startswith("| TaskID")
+            and not l.startswith("| :---")
+        ):
+            rows.append([c.strip() for c in l.strip("|").split("|")])
+    return rows
+
+
+def board_op(
+    repo_root: str, sub: str, args: list[str], expected_hash: str | None = None
+) -> ToolResult:
+    state_dir = resolve_state_dir(repo_root)
+    board_path = os.path.join(state_dir, "board.md")
+    if not os.path.exists(board_path):
+        return ToolResult(
+            ok=False, error_code="BOARD_MISSING", data=f"{board_path} not found"
+        )
+
+    lock_path = os.path.join(state_dir, ".board.lock")
+    with open(lock_path, "w", encoding="utf-8") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        with open(board_path, "rb") as bf:
+            raw = bf.read()
+        cur_hash = _sha256_bytes(raw)
+        if expected_hash and expected_hash != cur_hash:
+            return ToolResult(
+                ok=False,
+                error_code="CAS_CONFLICT",
+                retryable=True,
+                data={"expected": expected_hash, "actual": cur_hash},
+            )
+
+        lines = raw.decode("utf-8").splitlines()
+        if sub == "hash":
+            return ToolResult(ok=True, data={"hash": cur_hash})
+
+        if sub == "list":
+            return ToolResult(
+                ok=True, data={"hash": cur_hash, "rows": _parse_rows(lines)}
+            )
+
+        if sub == "ready":
+            rows = _parse_rows(lines)
+            done_ids = {
+                r[0].strip("`")
+                for r in rows
+                if len(r) >= 10 and r[9].strip("`") == "done"
+            }
+            ready = []
+            for r in rows:
+                if len(r) < 10 or r[9].strip("`") not in {
+                    "todo",
+                    "pending",
+                    "in_progress",
+                }:
+                    continue
+                deps_col = r[13] if len(r) >= 14 else ""
+                deps = [
+                    d.strip()
+                    for d in deps_col.split(",")
+                    if d.strip() and d.strip() != "-"
+                ]
+                if all(d in done_ids for d in deps):
+                    ready.append(r[0].strip("`"))
+            return ToolResult(ok=True, data={"ready": ready, "hash": cur_hash})
+
+        if sub == "add":
+            if len(args) < 5:
+                return ToolResult(
+                    ok=False,
+                    error_code="INVALID_ARGS",
+                    data="Usage: board add <TaskID> <Owner> <Tier> <Objective> <AcceptanceCriteria> [depends_on]",
+                )
+            tid, owner, tier, obj, crit = [a.replace("|", "/") for a in args[:5]]
+            deps = args[5].replace("|", "/") if len(args) > 5 else "-"
+            # Ensure header has DependsOn if new board
+            if lines and "DependsOn" not in lines[2]:
+                lines[2] = lines[2].rstrip() + " DependsOn |"
+                lines[3] = lines[3].rstrip() + " :--- |"
+            row = f"| `{tid}` | {owner} | {tier} | Cloud | {obj} | Plan -> Do -> Check | 15 | Acceptance criteria verified | P1 | `in_progress` | `{owner.lower().replace(' ', '-')}` | {crit} | pending | {deps} |"
+            lines.append(row)
+            new_txt = "\n".join(lines) + "\n"
+            _atomic_write(board_path, new_txt)
+            return ToolResult(
+                ok=True,
+                data={"task_id": tid, "hash": _sha256_bytes(new_txt.encode("utf-8"))},
+            )
+
+        if sub == "done":
+            if len(args) < 2:
+                return ToolResult(
+                    ok=False,
+                    error_code="INVALID_ARGS",
+                    data="Usage: board done <TaskID> <Outcome>",
+                )
+            tid, outcome = args[0], args[1].replace("|", "/")
+            updated = False
+            new_lines = []
+            for l in lines:
+                if l.startswith((f"| `{tid}` ", f"| {tid} ")):
+                    cols = [c.strip() for c in l.strip("|").split("|")]
+                    if len(cols) >= 13:
+                        cols[9] = "`done`"
+                        cols[10] = "`released`"
+                        cols[12] = outcome
+                        l = "| " + " | ".join(cols) + " |"
+                        updated = True
+                new_lines.append(l)
+            if not updated:
+                return ToolResult(ok=False, error_code="TASK_NOT_FOUND", data=tid)
+            new_txt = "\n".join(new_lines) + "\n"
+            _atomic_write(board_path, new_txt)
+            return ToolResult(
+                ok=True,
+                data={"task_id": tid, "hash": _sha256_bytes(new_txt.encode("utf-8"))},
+            )
+
+    return ToolResult(ok=False, error_code="UNKNOWN_SUBCMD", data=sub)
+
+
+def inbox_op(repo_root: str, sub: str, hero: str, message: str = "") -> ToolResult:
+    state_dir = resolve_state_dir(repo_root)
+    base = os.path.join(state_dir, "inbox", hero)
+    for d in ("tmp", "new", "cur"):
+        os.makedirs(os.path.join(base, d), exist_ok=True)
+
+    if sub == "send":
+        msg_id = f"{int(time.time())}.{uuid.uuid4().hex[:8]}.md"
+        tmp_p = os.path.join(base, "tmp", msg_id)
+        new_p = os.path.join(base, "new", msg_id)
+        with open(tmp_p, "w", encoding="utf-8") as f:
+            f.write(message)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_p, new_p)
+        return ToolResult(ok=True, data={"hero": hero, "id": msg_id})
+
+    if sub == "list":
+        files = sorted(os.listdir(os.path.join(base, "new")))
+        return ToolResult(ok=True, data={"hero": hero, "new": files})
+
+    if sub == "ack":
+        src = os.path.join(base, "new", message)
+        dst = os.path.join(base, "cur", message)
+        if not os.path.exists(src):
+            return ToolResult(ok=False, error_code="MSG_NOT_FOUND", data=message)
+        os.replace(src, dst)
+        return ToolResult(ok=True, data={"hero": hero, "acked": message})
+
+    return ToolResult(ok=False, error_code="UNKNOWN_SUBCMD", data=sub)

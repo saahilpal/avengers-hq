@@ -1,0 +1,7 @@
+.synap/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.team/results.tsv
+.team/coala_memory.db
+.worktrees/

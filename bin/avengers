@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Avengers HQ (`avengers`) — One-Command Repo Attach / Status / Boot / Detach CLI
+# Avengers HQ (`avengers`) — One-Command Repo Assemble / Doctor / Board / Intern / Verify CLI
 set -euo pipefail
 
 SCRIPT_PATH="${BASH_SOURCE[0]}"
@@ -13,7 +13,7 @@ HQ_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 INVOKED_AS="$(basename "$0")"
 
 if { [ "$INVOKED_AS" = "fury" ] || [ "$INVOKED_AS" = "avengers" ]; } && [ $# -eq 0 ]; then
-  CMD="assemble"
+  CMD="auto"
 else
   CMD="${1:-status}"
 fi
@@ -26,14 +26,278 @@ require_git_repo() {
   REPO_ROOT="$(git rev-parse --show-toplevel)"
 }
 
+resolve_exclude_file() {
+  local raw_path
+  raw_path="$(git -C "$REPO_ROOT" rev-parse --git-path info/exclude)"
+  if [[ "$raw_path" = /* ]]; then
+    printf '%s' "$raw_path"
+  else
+    printf '%s/%s' "$REPO_ROOT" "$raw_path"
+  fi
+}
+
 ensure_exclude() {
-  local exclude_file="$REPO_ROOT/.git/info/exclude"
+  local exclude_file
+  exclude_file="$(resolve_exclude_file)"
   local pattern="$1"
   mkdir -p "$(dirname "$exclude_file")"
   touch "$exclude_file"
   if ! grep -Fxq "$pattern" "$exclude_file"; then
     echo "$pattern" >> "$exclude_file"
   fi
+}
+
+install_adapter() {
+  local src="$1"
+  local rel_dest="$2"
+  local dest="$REPO_ROOT/$rel_dest"
+  mkdir -p "$(dirname "$dest")"
+
+  if [ ! -f "$dest" ]; then
+    cp "$src" "$dest"
+    ensure_exclude "$rel_dest"
+    return
+  fi
+
+  if grep -q "<!-- AVENGERS-HQ:START -->" "$dest" && command -v python3 >/dev/null 2>&1; then
+    python3 - "$src" "$dest" <<'PY'
+import re, sys
+src_path, dest_path = sys.argv[1], sys.argv[2]
+with open(src_path, encoding="utf-8") as f:
+    src_txt = f.read()
+with open(dest_path, encoding="utf-8") as f:
+    dest_txt = f.read()
+m_src = re.search(r"<!-- AVENGERS-HQ:START -->.*?<!-- AVENGERS-HQ:END -->", src_txt, re.S)
+if m_src:
+    updated = re.sub(
+        r"<!-- AVENGERS-HQ:START -->.*?<!-- AVENGERS-HQ:END -->",
+        lambda _: m_src.group(0),
+        dest_txt,
+        flags=re.S,
+    )
+    with open(dest_path, "w", encoding="utf-8") as f:
+        f.write(updated)
+PY
+  elif ! grep -q "<!-- AVENGERS-HQ:START -->" "$dest"; then
+    {
+      echo ""
+      cat "$src"
+    } >> "$dest"
+    echo "Injected Avengers HQ protocol into existing $rel_dest."
+  fi
+}
+
+wire_claude_hooks() {
+  command -v python3 >/dev/null 2>&1 || return 0
+  local settings="$REPO_ROOT/.claude/settings.local.json"
+  mkdir -p "$(dirname "$settings")"
+  if [ ! -f "$settings" ]; then
+    ensure_exclude ".claude/settings.local.json"
+  fi
+  python3 - "$settings" "$HQ_ROOT/hooks/avengers-hook.py" <<'PY'
+import json, os, sys
+settings_path, hook_py = sys.argv[1:3]
+data = {}
+if os.path.exists(settings_path):
+    try:
+        with open(settings_path, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        data = {}
+
+hooks = data.setdefault("hooks", {})
+specs = [
+    ("SessionStart", None, f'python3 "{hook_py}" SessionStart'),
+    ("PreToolUse", "Bash|Edit|Write", f'python3 "{hook_py}" PreToolUse'),
+    ("PostToolUse", "Edit|Write|Bash", f'python3 "{hook_py}" PostToolUse'),
+    ("PreCompact", None, f'python3 "{hook_py}" PreCompact'),
+    ("Stop", None, f'python3 "{hook_py}" Stop'),
+]
+for event, matcher, cmd in specs:
+    entries = hooks.setdefault(event, [])
+    already = any(
+        isinstance(e, dict)
+        and any(isinstance(h, dict) and h.get("command") == cmd for h in e.get("hooks", []))
+        for e in entries
+    )
+    if not already:
+        entry = {"hooks": [{"type": "command", "command": cmd}]}
+        if matcher:
+            entry["matcher"] = matcher
+        entries.append(entry)
+
+with open(settings_path, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2)
+    f.write("\n")
+PY
+}
+
+unwire_claude_hooks() {
+  command -v python3 >/dev/null 2>&1 || return 0
+  local settings="$REPO_ROOT/.claude/settings.local.json"
+  [ -f "$settings" ] || return 0
+  python3 - "$settings" "$HQ_ROOT/hooks/" <<'PY'
+import json, os, sys
+settings_path, hook_prefix = sys.argv[1:3]
+try:
+    with open(settings_path, encoding="utf-8") as f:
+        data = json.load(f)
+except Exception:
+    sys.exit(0)
+
+hooks = data.get("hooks", {})
+for event in list(hooks.keys()):
+    kept = []
+    for entry in hooks[event]:
+        if isinstance(entry, dict) and "hooks" in entry:
+            sub = [h for h in entry["hooks"] if not (isinstance(h, dict) and hook_prefix in h.get("command", ""))]
+            if sub:
+                entry["hooks"] = sub
+                kept.append(entry)
+        else:
+            kept.append(entry)
+    if kept:
+        hooks[event] = kept
+    else:
+        del hooks[event]
+
+if not hooks and "hooks" in data:
+    del data["hooks"]
+
+if not data:
+    os.remove(settings_path)
+else:
+    with open(settings_path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+PY
+}
+
+wire_gemini_hooks() {
+  command -v python3 >/dev/null 2>&1 || return 0
+  local settings="$REPO_ROOT/.gemini/settings.json"
+  mkdir -p "$(dirname "$settings")"
+  if [ ! -f "$settings" ]; then
+    ensure_exclude ".gemini/settings.json"
+  fi
+  python3 - "$settings" "$HQ_ROOT/hooks/gemini-hook.sh" <<'PY'
+import json, os, sys
+settings_path, wrapper = sys.argv[1:3]
+data = {}
+if os.path.exists(settings_path):
+    try:
+        with open(settings_path, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        data = {}
+
+hooks = data.setdefault("hooks", {})
+specs = [
+    ("SessionStart", None, f'"{wrapper}" SessionStart'),
+    ("BeforeTool", "*", f'"{wrapper}" BeforeTool'),
+    ("SessionEnd", None, f'"{wrapper}" SessionEnd'),
+]
+for event, matcher, cmd in specs:
+    entries = hooks.setdefault(event, [])
+    already = any(
+        isinstance(e, dict)
+        and any(isinstance(h, dict) and h.get("command") == cmd for h in e.get("hooks", []))
+        for e in entries
+    )
+    if not already:
+        entry = {"hooks": [{"type": "command", "command": cmd}]}
+        if matcher:
+            entry["matcher"] = matcher
+        entries.append(entry)
+
+with open(settings_path, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2)
+    f.write("\n")
+PY
+}
+
+unwire_gemini_hooks() {
+  command -v python3 >/dev/null 2>&1 || return 0
+  local settings="$REPO_ROOT/.gemini/settings.json"
+  [ -f "$settings" ] || return 0
+  python3 - "$settings" "$HQ_ROOT/hooks/gemini-hook.sh" <<'PY'
+import json, os, sys
+settings_path, wrapper = sys.argv[1:3]
+try:
+    with open(settings_path, encoding="utf-8") as f:
+        data = json.load(f)
+except Exception:
+    sys.exit(0)
+
+hooks = data.get("hooks", {})
+for event in list(hooks.keys()):
+    kept = []
+    for entry in hooks[event]:
+        if isinstance(entry, dict) and "hooks" in entry:
+            sub = [h for h in entry["hooks"] if not (isinstance(h, dict) and wrapper in h.get("command", ""))]
+            if sub:
+                entry["hooks"] = sub
+                kept.append(entry)
+        else:
+            kept.append(entry)
+    if kept:
+        hooks[event] = kept
+    else:
+        del hooks[event]
+
+if not hooks and "hooks" in data:
+    del data["hooks"]
+
+if not data:
+    os.remove(settings_path)
+else:
+    with open(settings_path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+PY
+}
+
+detach_adapter() {
+  local rel_dest="$1"
+  local dest="$REPO_ROOT/$rel_dest"
+  [ -f "$dest" ] || return 0
+
+  if grep -q "<!-- AVENGERS-HQ:START -->" "$dest" && command -v python3 >/dev/null 2>&1; then
+    python3 - "$dest" <<'PY'
+import os, re, sys
+dest = sys.argv[1]
+with open(dest, encoding="utf-8") as f:
+    txt = f.read()
+stripped = re.sub(r"\n?<!-- AVENGERS-HQ:START -->.*?<!-- AVENGERS-HQ:END -->\n?", "", txt, flags=re.S).strip()
+if dest.endswith(".mdc") and stripped.startswith("---") and stripped.endswith("---"):
+    stripped = ""
+if not stripped:
+    os.remove(dest)
+    print(f"Removed adapter {dest}.")
+else:
+    with open(dest, "w", encoding="utf-8") as f:
+        f.write(stripped + "\n")
+    print(f"Removed Avengers HQ block from {dest} (preserved user content).")
+PY
+  elif grep -q "Avengers HQ" "$dest"; then
+    rm "$dest"
+    echo "Removed adapter $rel_dest."
+  fi
+}
+
+link_department_weapons() {
+  mkdir -p "$REPO_ROOT/.agents/skills"
+  if [ -L "$REPO_ROOT/.agents/skills/avengers-orchestrator" ] || [ ! -e "$REPO_ROOT/.agents/skills/avengers-orchestrator" ]; then
+    ln -sfn "$HQ_ROOT/.agents/skills/avengers-orchestrator" "$REPO_ROOT/.agents/skills/avengers-orchestrator"
+  fi
+  for skill_dir in "$HQ_ROOT"/.agents/*/skills/*; do
+    [ -d "$skill_dir" ] || continue
+    local sname
+    sname="$(basename "$skill_dir")"
+    if [ -L "$REPO_ROOT/.agents/skills/$sname" ] || [ ! -e "$REPO_ROOT/.agents/skills/$sname" ]; then
+      ln -sfn "$skill_dir" "$REPO_ROOT/.agents/skills/$sname"
+    fi
+  done
 }
 
 cmd_init() {
@@ -43,64 +307,74 @@ cmd_init() {
     exit 1
   fi
 
-  mkdir -p "$REPO_ROOT/.agents/memory" "$REPO_ROOT/.team/inbox" "$REPO_ROOT/.team/book" "$REPO_ROOT/.cursor/rules"
+  mkdir -p "$REPO_ROOT/.hq/memory" "$REPO_ROOT/.hq/inbox" "$REPO_ROOT/.hq/book" "$REPO_ROOT/.cursor/rules"
 
-  if [ -L "$REPO_ROOT/.agents/hq" ] || [ ! -e "$REPO_ROOT/.agents/hq" ]; then
-    ln -sfn "$HQ_ROOT/.agents" "$REPO_ROOT/.agents/hq"
+  if [ -L "$REPO_ROOT/.hq/heroes" ] || [ ! -e "$REPO_ROOT/.hq/heroes" ]; then
+    ln -sfn "$HQ_ROOT/.agents" "$REPO_ROOT/.hq/heroes"
   else
-    echo "Warning: $REPO_ROOT/.agents/hq exists and is not a symlink; skipping." >&2
+    echo "Warning: $REPO_ROOT/.hq/heroes exists and is not a symlink; skipping." >&2
   fi
 
-  if [ ! -f "$REPO_ROOT/.team/constitution.md" ]; then
-    cp "$HQ_ROOT/.team/constitution.md" "$REPO_ROOT/.team/constitution.md"
-  fi
-  [ -f "$REPO_ROOT/.team/board.md" ] || cat > "$REPO_ROOT/.team/board.md" <<'EOF'
-# Repo Task Board
+  link_department_weapons
+
+  cp "$HQ_ROOT/.team/constitution.md" "$REPO_ROOT/.hq/constitution.md"
+  [ -f "$REPO_ROOT/.hq/board.md" ] || cat > "$REPO_ROOT/.hq/board.md" <<'EOF'
+# Avengers HQ — Repo Mission Board
 
 | TaskID | Owner | Tier | Model (Cloud/Intern) | Objective | Plan | Step Budget | Stop Condition | Priority | Status | Lock | Acceptance Criteria (Frozen) | Outcome |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 EOF
-  [ -f "$REPO_ROOT/.team/meeting.md" ] || echo "# Repo Meeting Blackboard" > "$REPO_ROOT/.team/meeting.md"
-  [ -f "$REPO_ROOT/.team/log.md" ] || echo "# Repo Decision Log" > "$REPO_ROOT/.team/log.md"
-  [ -f "$REPO_ROOT/.team/book/INDEX.md" ] || echo "# Repo Knowledge Index" > "$REPO_ROOT/.team/book/INDEX.md"
+  [ -f "$REPO_ROOT/.hq/meeting.md" ] || echo "# Avengers HQ — Repo Meeting Room" > "$REPO_ROOT/.hq/meeting.md"
+  [ -f "$REPO_ROOT/.hq/log.md" ] || echo "# Avengers HQ — Repo Decision Log" > "$REPO_ROOT/.hq/log.md"
+  [ -f "$REPO_ROOT/.hq/performance.md" ] || echo "# Avengers HQ — Repo Performance & PIPs" > "$REPO_ROOT/.hq/performance.md"
+  [ -f "$REPO_ROOT/.hq/book/INDEX.md" ] || echo "# Avengers HQ — Repo Knowledge Index" > "$REPO_ROOT/.hq/book/INDEX.md"
 
-  if [ ! -f "$REPO_ROOT/AGENTS.md" ]; then
-    cp "$HQ_ROOT/adapters/AGENTS.md" "$REPO_ROOT/AGENTS.md"
-    ensure_exclude "AGENTS.md"
-  else
-    echo "Notice: AGENTS.md already exists; preserving user file."
+  install_adapter "$HQ_ROOT/adapters/AGENTS.md" "AGENTS.md"
+  install_adapter "$HQ_ROOT/adapters/CLAUDE.md" "CLAUDE.md"
+  install_adapter "$HQ_ROOT/adapters/GEMINI.md" "GEMINI.md"
+  install_adapter "$HQ_ROOT/adapters/cursor-avengers.mdc" ".cursor/rules/avengers.mdc"
+  wire_claude_hooks
+  wire_gemini_hooks
+
+  if [ ! -f "$REPO_ROOT/opencode.json" ]; then
+    echo '{"instructions": ["AGENTS.md"]}' > "$REPO_ROOT/opencode.json"
+    ensure_exclude "opencode.json"
   fi
-  if [ ! -f "$REPO_ROOT/CLAUDE.md" ]; then
-    cp "$HQ_ROOT/adapters/CLAUDE.md" "$REPO_ROOT/CLAUDE.md"
-    ensure_exclude "CLAUDE.md"
-  fi
-  if [ ! -f "$REPO_ROOT/GEMINI.md" ]; then
-    cp "$HQ_ROOT/adapters/GEMINI.md" "$REPO_ROOT/GEMINI.md"
-    ensure_exclude "GEMINI.md"
-  fi
-  if [ ! -f "$REPO_ROOT/.cursor/rules/avengers.mdc" ]; then
-    cp "$HQ_ROOT/adapters/cursor-avengers.mdc" "$REPO_ROOT/.cursor/rules/avengers.mdc"
-    ensure_exclude ".cursor/rules/avengers.mdc"
+  if [ ! -f "$REPO_ROOT/.aider.conf.yml" ]; then
+    printf "read:\n  - AGENTS.md\n" > "$REPO_ROOT/.aider.conf.yml"
+    ensure_exclude ".aider.conf.yml"
   fi
 
-  ensure_exclude ".agents/hq"
-  ensure_exclude ".agents/memory/"
-  ensure_exclude ".team/"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 "$HQ_ROOT/scripts/hq-cli.py" "$REPO_ROOT" "$HQ_ROOT" export-claude-agents >/dev/null
+    ensure_exclude ".claude/agents/"
+  fi
 
-  echo "Avengers HQ attached to $REPO_ROOT (zero git pollution via .git/info/exclude)."
+  ensure_exclude ".hq/"
+  ensure_exclude ".agents/skills/"
+  ensure_exclude ".worktrees/"
+
+  echo "Avengers HQ assembled in $REPO_ROOT (.hq/ + department weapons active, zero git pollution)."
 }
 
 cmd_status() {
   require_git_repo
   echo "Repo: $REPO_ROOT"
   echo "HQ:   $HQ_ROOT"
-  [ -L "$REPO_ROOT/.agents/hq" ] && echo ".agents/hq -> $(readlink "$REPO_ROOT/.agents/hq")" || echo ".agents/hq: not attached"
-  [ -d "$REPO_ROOT/.agents/memory" ] && echo ".agents/memory: present" || echo ".agents/memory: missing"
-  [ -d "$REPO_ROOT/.team" ] && echo ".team: present" || echo ".team: missing"
-  if command -v ollama >/dev/null 2>&1; then
-    echo "Local LLM (Jarvis-Lite): ollama installed at $(command -v ollama)"
+  if [ "$REPO_ROOT" = "$HQ_ROOT" ]; then
+    echo "Mode: Central HQ (.team/)"
   else
-    echo "Local LLM (Jarvis-Lite): unavailable"
+    [ -L "$REPO_ROOT/.hq/heroes" ] && echo ".hq/heroes -> $(readlink "$REPO_ROOT/.hq/heroes")" || echo ".hq/heroes: not attached"
+    [ -d "$REPO_ROOT/.hq" ] && echo ".hq/: present (board, meeting, log, memory)" || echo ".hq/: missing"
+  fi
+  [ -d "$REPO_ROOT/.agents/skills" ] && echo "Department weapons (.agents/skills): linked" || echo "Department weapons: missing"
+  [ -d "$REPO_ROOT/.claude/agents" ] && echo "Claude Hero roster (.claude/agents): present" || echo "Claude Hero roster: missing"
+  [ -f "$REPO_ROOT/.claude/settings.local.json" ] && echo "Session hooks: wired" || echo "Session hooks: not wired"
+  [ -f "$REPO_ROOT/.gemini/settings.json" ] && echo "Gemini hooks: wired" || echo "Gemini hooks: not wired"
+  if command -v ollama >/dev/null 2>&1; then
+    echo "Jarvis-Lite (local LLM): ollama installed at $(command -v ollama)"
+  else
+    echo "Jarvis-Lite (local LLM): unavailable"
   fi
 }
 
@@ -109,35 +383,133 @@ cmd_boot() {
   "$HQ_ROOT/hooks/session-start.sh" fury
 }
 
+cmd_map() {
+  require_git_repo
+  if command -v synap >/dev/null 2>&1; then
+    (cd "$REPO_ROOT" && synap skeleton .) || (cd "$REPO_ROOT" && git ls-files | head -n 80)
+  else
+    (cd "$REPO_ROOT" && git ls-files | head -n 80)
+  fi
+}
+
+cmd_verify() {
+  require_git_repo
+  if [ "$REPO_ROOT" = "$HQ_ROOT" ]; then
+    python3 "$HQ_ROOT/scripts/validate-hq.py"
+    return
+  fi
+  local ran=0
+  if command -v ruff >/dev/null 2>&1 && find "$REPO_ROOT" -maxdepth 3 -name "*.py" | grep -q .; then
+    (cd "$REPO_ROOT" && ruff check .)
+    ran=1
+  fi
+  if [ -f "$REPO_ROOT/package.json" ] && grep -q '"test"' "$REPO_ROOT/package.json"; then
+    (cd "$REPO_ROOT" && npm test)
+    ran=1
+  fi
+  if [ -f "$REPO_ROOT/pyproject.toml" ] || [ -f "$REPO_ROOT/pytest.ini" ]; then
+    if command -v pytest >/dev/null 2>&1; then
+      (cd "$REPO_ROOT" && pytest)
+      ran=1
+    fi
+  fi
+  if [ -f "$REPO_ROOT/go.mod" ] && command -v go >/dev/null 2>&1; then
+    (cd "$REPO_ROOT" && go test ./...)
+    ran=1
+  fi
+  if [ -f "$REPO_ROOT/Cargo.toml" ] && command -v cargo >/dev/null 2>&1; then
+    (cd "$REPO_ROOT" && cargo test)
+    ran=1
+  fi
+  if [ -f "$REPO_ROOT/Package.swift" ] && command -v swift >/dev/null 2>&1; then
+    (cd "$REPO_ROOT" && swift test)
+    ran=1
+  fi
+  if [ "$ran" -eq 0 ] && [ -f "$REPO_ROOT/Makefile" ] && grep -qE "^test:" "$REPO_ROOT/Makefile"; then
+    (cd "$REPO_ROOT" && make test)
+    ran=1
+  fi
+  if [ "$ran" -eq 0 ]; then
+    echo "No standard test/linter runner detected in $REPO_ROOT."
+  fi
+}
+
 cmd_detach() {
   require_git_repo
-  if [ -L "$REPO_ROOT/.agents/hq" ]; then
-    rm "$REPO_ROOT/.agents/hq"
-    echo "Removed .agents/hq symlink."
+  if [ -L "$REPO_ROOT/.hq/heroes" ]; then
+    rm "$REPO_ROOT/.hq/heroes"
+    echo "Removed .hq/heroes symlink."
   fi
-  for f in CLAUDE.md GEMINI.md .cursor/rules/avengers.mdc; do
-    if [ -f "$REPO_ROOT/$f" ] && grep -q "Avengers HQ" "$REPO_ROOT/$f"; then
-      rm "$REPO_ROOT/$f"
-      echo "Removed adapter $f."
-    fi
-  done
-  if [ -f "$REPO_ROOT/AGENTS.md" ] && grep -q "Avengers HQ (\`avengers\`) — Repo Adapter" "$REPO_ROOT/AGENTS.md"; then
-    rm "$REPO_ROOT/AGENTS.md"
-    echo "Removed adapter AGENTS.md."
+  if [ -d "$REPO_ROOT/.agents/skills" ]; then
+    for link in "$REPO_ROOT/.agents/skills"/*; do
+      [ -L "$link" ] && rm "$link"
+    done
+    echo "Removed linked department weapons in .agents/skills/."
   fi
-  echo "Detached Avengers HQ from $REPO_ROOT. (.team/ and .agents/memory/ preserved.)"
+  if [ -d "$REPO_ROOT/.claude/agents" ]; then
+    rm -rf "$REPO_ROOT/.claude/agents"
+    echo "Removed .claude/agents/."
+  fi
+  detach_adapter "AGENTS.md"
+  detach_adapter "CLAUDE.md"
+  detach_adapter "GEMINI.md"
+  detach_adapter ".cursor/rules/avengers.mdc"
+  unwire_claude_hooks
+  unwire_gemini_hooks
+  if [ -f "$REPO_ROOT/opencode.json" ] && grep -q '"AGENTS.md"' "$REPO_ROOT/opencode.json"; then
+    rm "$REPO_ROOT/opencode.json"
+    echo "Removed opencode.json."
+  fi
+  if [ -f "$REPO_ROOT/.aider.conf.yml" ] && grep -q "AGENTS.md" "$REPO_ROOT/.aider.conf.yml"; then
+    rm "$REPO_ROOT/.aider.conf.yml"
+    echo "Removed .aider.conf.yml."
+  fi
+  echo "Detached Avengers HQ from $REPO_ROOT. (.hq/ board, meetings, logs, and memory preserved.)"
 }
 
 case "$CMD" in
+  auto)
+    require_git_repo
+    if [ "$REPO_ROOT" = "$HQ_ROOT" ]; then
+      cmd_status
+      cmd_boot
+    else
+      cmd_init
+      "$HQ_ROOT/hooks/session-start.sh" fury
+    fi
+    ;;
   assemble|init|setup)
     cmd_init
     "$HQ_ROOT/hooks/session-start.sh" fury
     ;;
   status) cmd_status ;;
   boot) cmd_boot ;;
+  doctor)
+    require_git_repo
+    python3 "$HQ_ROOT/scripts/hq-cli.py" "$REPO_ROOT" "$HQ_ROOT" doctor
+    ;;
+  wire)
+    shift
+    python3 "$HQ_ROOT/scripts/hq-cli.py" "${REPO_ROOT:-$HQ_ROOT}" "$HQ_ROOT" wire "$@"
+    ;;
+  board|inbox|spawn|gate|memory|merge|reap|skill|audit|de-slop|evolve|run|freeze-tests)
+    require_git_repo
+    sub="$1"
+    shift
+    python3 "$HQ_ROOT/scripts/hq-cli.py" "$REPO_ROOT" "$HQ_ROOT" "$sub" "$@"
+    ;;
+  intern)
+    shift
+    python3 "$HQ_ROOT/scripts/jarvis-lite.py" "$@"
+    ;;
+  map) cmd_map ;;
+  verify)
+    require_git_repo
+    python3 "$HQ_ROOT/scripts/hq-cli.py" "$REPO_ROOT" "$HQ_ROOT" verify
+    ;;
   detach) cmd_detach ;;
   *)
-    echo "Usage: $INVOKED_AS {assemble|init|setup|status|boot|detach}" >&2
+    echo "Usage: $INVOKED_AS {assemble|wire|run|de-slop|evolve|status|boot|doctor|board|inbox|spawn|gate|memory|merge|reap|skill|audit|verify|intern|map|detach}" >&2
     exit 1
     ;;
 esac

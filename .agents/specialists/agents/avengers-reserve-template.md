@@ -51,8 +51,8 @@ Provide primary-source, practitioner-grade `<domain>` expertise to ensure `<Proj
 `<250–400 words synthesizing the 5 domain leaders' transferable principles, decision methods, and application to this project. Mark unverifiable claims 'unknown'.>`
 
 ## 14. Approved Skills & Repo-Scoped Memory Path
-- **Approved Skills:** None unless approved on `.team/board.md`.
-- **Repo-Scoped Memory Path:** `.agents/memory/<domain>-<name>.md`
+- **Live Department Weapons:** Assigned per domain by **Nick Fury** (plus `.agents/skills/avengers-orchestrator/SKILL.md`) (linked into `.agents/skills/` on `avengers assemble`).
+- **Repo-Scoped Memory Path:** `.hq/memory/<domain>-<name>.md` in attached repos (`.agents/memory/<domain>-<name>.md` in Central HQ, max 200 lines).
 
 ## 15. Activation Status
 `off-duty` (template; set to `active` when spawned for a project)

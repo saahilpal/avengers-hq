@@ -68,3 +68,16 @@
 
 ## 12. Weekly Self-Improvement Loop
 - Every week (`scripts/weekly-refresh.sh`, optional Sunday 09:00 cron via `scripts/install-weekly-cron.sh`), **Spider-Man** + **Doctor Strange** check for new tools and workflows, **Professor X** cleans up HQ catalogs and memory, **Assurance** audits the changes, and **Nick Fury** sends a ≤5-line summary + `.team/proposals/` for human approval (no auto-installs).
+
+## 13. Avengers Superpowers Protocol (9 Hard Forcing Stages)
+Every non-trivial mission (`avengers run`) enforces these 9 stages. **Red-Flag Rationalization Blockers** ("too simple to test", "linter passed so build is fine", "I'll fix it later", "just a quick edit") are immediate violations:
+0. **Director Gate (Nick Fury):** 1% Invocation Law + 45% Single-Hero Gate (no swarm if 1 Hero or sequential solves it; chained depth `<=4`). Output: `mission_dag.json` (enum Hero IDs, `<=3` skills/node, disjoint `write_globs[]`, `acceptance_cmds[]`).
+1. **Multiverse Recon & Spec (Doctor Strange + Spider-Man + Captain America):** Inspect via `synap` + `Jarvis-Lite` first; lock `docs/specs/YYYY-MM-DD-<topic>.md` (or 5-line inline spec for Tier 1).
+2. **Blueprint Architecture (Iron Man):** `docs/plans/YYYY-MM-DD-<feature>.md` + JSON feature checklist (1 responsibility/file, typed schemas, DTCG/CSS tokens for UI, 5 `Review Focus` edge cases).
+3. **Field Execution (Captain America + Thor / Shuri / Scarlet Witch):** Isolated Git worktree + compiled **Context Capsule** (ONLY Hero `.md` + assigned `SKILL.md`s + top 3–5 CoALA memories). Log `Ruling:` on minor ambiguities; stop only for destructive/security/external gates.
+4. **Red-Green Smash TDD (Hulk):** No production code without a failing test first (`F -> P`). Pre-test code is deleted and restarted.
+5. **Wakanda Root-Cause Lab (Shuri + Loki):** Causal hypothesis before patch; 3-fix breaker (2 linear fails -> 3-hypothesis search; 3 fails -> halt & escalate architecture).
+6. **Visual & Production UI Gate (Shuri + Scarlet Witch):** Lock `@theme`/DTCG tokens first; verify live UI via Playwright ARIA snapshots, `@axe-core/playwright` (0 WCAG AA violations), and LCP `<=2.5s` / INP `<=200ms` / CLS `<=0.1`.
+7. **Mind Stone Verification (Vision + Hawkeye):** Fresh raw `exit 0` after final edit; AST assertion-strength ratchet (`is not None`-only, removed assertions, `# noqa`/`xfail` blocked).
+8. **Independent Troublemaker Audit (Daredevil + Hawkeye + Black Panther):** Read-only, transcript-free review of frozen spec + `BASE..HEAD` diff + raw logs (`VETO` loops back, `max_retries=2`).
+9. **Bifrost Landing (Thor + Wong / Professor X):** Sequential merge, re-verify merged result, update CoALA memory (`anchor_commit`), 3-way exit code (`0` pass, `1` veto/fail, `2` infra error).
