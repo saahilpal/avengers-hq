@@ -15,6 +15,7 @@
     "AGENTS.md",
     "README.md",
     "install.sh",
+    "assets/",
     "bin/",
     "adapters/",
     "hooks/",

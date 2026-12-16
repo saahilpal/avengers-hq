@@ -1,110 +1,116 @@
+![Avengers HQ](assets/avengers-hq-banner.jpg)
+
 # Avengers HQ (`avengers`)
 
-A central multi-agent setup for software projects. Keep one shared copy of your agents, rules, and research in `~/avengers-hq`, and attach it to any Git repo without cluttering `git status`.
+> **One central AI engineering HQ. One command to assemble in any Git repo. Zero `git status` clutter.**
 
-## Why this exists
+Avengers HQ turns any coding assistant (Claude Code, Gemini CLI, Codex, Cursor) into a coordinated, high-discipline engineering team. Keep all agent definitions, research, and security playbooks in one central repo (`~/avengers-hq`), attach them to any project with `avengers assemble`, and keep every target repository 100% clean using `.git/info/exclude`.
 
-- **One HQ, many repos:** Target repos symlink `.agents/hq` to `~/avengers-hq/.agents` instead of copying files everywhere.
-- **Clean `git status`:** `avengers assemble` adds all local agent files to `.git/info/exclude`.
-- **Lower API bills:** Agents start in `low` mode and offload routine work (log filtering, summaries, boilerplate) to local models via `Jarvis-Lite` (`ollama`, `llama.cpp`, `vLLM`), saving larger models for architecture, security, and reviews.
-- **No infinite loops:** Every task has a step budget and a stop condition on `.team/board.md`. When an agent finishes, it hands off and goes off-duty.
-- **Independent checks:** Separate Assurance agents (`Daredevil`, `Hawkeye`, `Black Panther`) check facts, tests, and security before work ships.
+---
 
-## Setup
+## One-Command Setup
 
-### Option 1: Install as a CLI package (Node/npm)
+### 1. Give this one command to your AI agent
 
+Paste this into Claude Code, Gemini CLI, Codex, or Cursor:
+
+```text
+Clone https://github.com/saahilpal/avengers-hq.git to ~/avengers-hq, run ./install.sh, and then run `avengers assemble` inside my current repo.
+```
+
+### 2. Or run one command in your terminal
+
+**Shell one-liner (no Node required):**
+```bash
+curl -fsSL https://raw.githubusercontent.com/saahilpal/avengers-hq/main/install.sh | bash
+```
+
+**Or install as an npm CLI package:**
 ```bash
 npm install -g github:saahilpal/avengers-hq
-# or from a local clone:
-git clone https://github.com/saahilpal/avengers-hq.git ~/avengers-hq
-cd ~/avengers-hq && npm link
 ```
 
-### Option 2: Shell installer (no Node required)
+### 3. Assemble in any Git project
 
 ```bash
-git clone https://github.com/saahilpal/avengers-hq.git ~/avengers-hq
-cd ~/avengers-hq && ./install.sh
-```
-
-Both options give you `avengers` and `fury` in your `PATH`.
-
-### Using it in a project
-
-```bash
-cd /path/to/your-repo
-avengers assemble   # Attach Avengers HQ and print Nick Fury's status briefing
+cd /path/to/your-project
+avengers assemble
 ```
 
 Other commands:
-
 ```bash
-avengers status     # Show HQ link, repo memory, and local Ollama status
+avengers status     # Check HQ link, repo memory, and Jarvis-Lite local LLM status
 avengers boot       # Print Nick Fury's SessionStart briefing
 avengers detach     # Remove symlinks and adapters without touching your code
 ```
 
-It also drops thin pointer files for `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and `.cursor/rules/avengers.mdc` (without overwriting existing ones).
+---
 
-## Directory layout
+## Meet the Avengers
 
-```text
-~/avengers-hq/
-  bin/avengers             # CLI (also aliased as `fury`)
-  install.sh               # Links avengers and fury into ~/.local/bin
-  hooks/                   # SessionStart and Stop memory hooks
-  adapters/                # Thin pointers for AGENTS.md, CLAUDE.md, GEMINI.md, Cursor
-  scripts/
-    validate-hq.py         # Checks that all agents and core files are intact
-    weekly-refresh.sh      # Stages a weekly research & memory cleanup checklist
-    install-weekly-cron.sh # Optional Sunday 09:00 cron setup
-  .agents/                 # 18 Avengers agents, Jarvis-Lite, Avengers-Reserve template
-  .team/                   # Constitution, global reference catalog, proposals
+Every member has a clear job, a 5-person researched operating persona, and strict rules—no overlapping work, no silent guessing, and no wasted tokens.
 
-<your-repo>/               # Ignored locally via .git/info/exclude
-  .agents/hq -> ~/avengers-hq/.agents
-  .agents/memory/          # Notes and lessons scoped only to this repo
-  .team/                   # Repo-specific board.md, meeting.md, log.md, inbox/
+### Leadership
+- **Nick Fury** (`fury.md`) — *Director & CEO.* Runs strategy, assigns tasks, enforces budgets, spawns specialists, and is the only agent who talks directly to you (5-line max updates).
+
+### Research
+- **Spider-Man** (`spiderman.md`) — *Tech & Trend Scout.* Tracks open-source releases, agent workflows, and builder signals across the web, X, Reddit, LinkedIn, and Instagram.
+- **Doctor Strange** (`strange.md`) — *Evidence Auditor.* Cuts through social hype—traces every claim back to primary docs, source code, and real benchmarks.
+
+### Product & Design
+- **Captain America** (`cap.md`) — *Product Lead.* Frames user problems, writes crisp specs, and locks acceptance criteria before anyone writes code.
+- **Shuri** (`shuri.md`) — *UX Architect.* Maps user journeys, interaction flows, and usability edge cases.
+- **Scarlet Witch** (`wanda.md`) — *Design Systems & Accessibility.* Ensures visual consistency, clean UI polish, and accessible interfaces.
+
+### Forge (Engineering)
+- **Iron Man** (`stark.md`) — *Chief Systems & AI Architect.* Designs system architecture, context pipelines, AST repo mapping (`synap`), and `Jarvis-Lite` local-LLM routing.
+- **Thor** (`thor.md`) — *Lead Builder & Release Engineer.* Writes production code, tests, performance tuning, and handles release prep.
+
+### Chaos (Red Team & Resilience)
+- **Loki** (`loki.md`) — *Adversarial Breaker.* Hunts edge cases, race conditions, and hidden assumptions before users hit them.
+- **Black Widow** (`widow.md`) — *Security & Threat Modeller.* Protects auth boundaries, secrets, privacy, and untrusted-input quarantine.
+- **Punisher** (`punisher.md`) — *Authorized Red-Team & Gap Hunter.* Built on the `SnailSploit/Claude-Red` taxonomy to audit scripts, CI/CD, APIs, and workflows for real gaps.
+- **Hulk** (`hulk.md`) — *Emergency Heavy Hitter.* Stays asleep until **you** explicitly call `Hulk` by name for an all-out emergency audit.
+
+### Archive (Memory & Records)
+- **Vision** (`vision.md`) — *Audit & Performance Keeper.* Maintains decision logs, scorecards, and PIP records.
+- **Professor X** (`xavier.md`) — *Memory & Knowledge Curator.* Keeps repo-scoped 3-layer CoALA memory sharp and prunes outdated facts.
+- **Wong** (`wong.md`) — *Librarian & Runbook Keeper.* Organizes meeting notes, changelogs, and operational runbooks.
+
+### Independent Assurance (Release Veto)
+Checkers never share the builder's loop and can block any release until fixed or explicitly approved by you:
+- **Daredevil** (`daredevil.md`) — *Truth & Citation Checker.* Verifies facts, file paths, and primary sources.
+- **Hawkeye** (`hawkeye.md`) — *Evals & Precision Checker.* Enforces test coverage and `pass@k` / `pass^k` reliability bars.
+- **Black Panther** (`panther.md`) — *Security & Release Gatekeeper.* Audits permissions, untrusted-input safety, and release risk.
+
+### Local Interns & Dynamic Specialists
+- **Jarvis-Lite** (`interns/`) — *Local LLM Intern Pool.* Offloads log filtering, summaries, and boilerplate to local models (`ollama`, `llama.cpp`, `vLLM`) to cut cloud API costs.
+- **Avengers-Reserve** (`specialists/`) — *On-Demand Domain Experts.* Spawned per project by Nick Fury (doctor for healthcare, quant for finance, counsel for legal) and retired when done.
+
+---
+
+## How the Team Works Together
+
+```mermaid
+flowchart LR
+  Boss["You (Boss)"] --> Fury["Nick Fury (CEO)"]
+  Fury -->|"Plan + Frozen Criteria"| Build["Forge / Product / Design / Research"]
+  Fury -->|"Tier 0 Offload"| Jarvis["Jarvis-Lite (Local LLM)"]
+  Build --> Chaos["Chaos (Loki, Widow, Punisher)"]
+  Chaos --> Assurance["Assurance Veto (Daredevil, Hawkeye, Panther)"]
+  Assurance -->|"PASS"| Ship["Ready for Your Approval"]
 ```
 
-## Team roster
+1. **Plan → Do → Check → Quit:** Every task gets a plan, step budget, and frozen acceptance criteria on `.team/board.md`. When done, the agent writes its handoff to `.team/inbox/` and goes `off-duty`.
+2. **Auto Mode Switching (`low` / `medium` / `high`):** Agents automatically run in `low` (`Jarvis-Lite` or fast models) for routine tasks, `medium` for features, and `high` only for architecture, security, and Assurance checks.
+3. **Zero Git Pollution:** `avengers assemble` symlinks `.agents/hq`, creates repo-scoped `.team/` and `.agents/memory/`, wires `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and `.cursor/rules/avengers.mdc`, and hides them locally in `.git/info/exclude`.
+4. **Simple Human English:** Every agent talks in plain, short English—no jargon, no filler, and `unknown` whenever something cannot be verified.
+5. **Weekly Self-Improvement:** Run `./scripts/weekly-refresh.sh` (or `./scripts/install-weekly-cron.sh` for Sunday 9am runs) to scan new tools, clean memory, and stage proposals for your approval.
 
-| Team | Agent | Job | Default state |
-| :--- | :--- | :--- | :--- |
-| **Leadership** | Nick Fury | CEO; only agent that talks directly to you | `active` |
-| **Research** | Spider-Man | Tech, open-source, and social trend research | `off-duty` |
-| **Research** | Doctor Strange | Fact-checker; verifies claims against primary sources | `off-duty` |
-| **Product** | Captain America | Product specs, acceptance criteria, roadmaps | `off-duty` |
-| **Design** | Shuri | UX flows and interaction design | `off-duty` |
-| **Design** | Scarlet Witch | Design systems, visual polish, accessibility | `off-duty` |
-| **Forge** | Iron Man | System architecture, context design, `Jarvis-Lite` wiring | `off-duty` |
-| **Forge** | Thor | Coding, testing, performance, release prep | `off-duty` |
-| **Chaos** | Loki | Edge cases, failure testing, breaking assumptions | `off-duty` |
-| **Chaos** | Black Widow | Security, privacy, threat modelling | `off-duty` |
-| **Chaos** | Punisher | Authorized red-team & workflow gap-hunter (`Claude-Red` taxonomy) | `off-duty` |
-| **Chaos** | Hulk | Emergency deep review (only runs when you name him) | `off-duty` |
-| **Archive** | Vision | Decision logs, audits, PIPs | `off-duty` |
-| **Archive** | Professor X | Knowledge base and repo memory cleanup | `off-duty` |
-| **Archive** | Wong | Meeting notes, changelogs, runbooks | `off-duty` |
-| **Assurance** | Daredevil | Checks facts and citations (can block release) | `off-duty` |
-| **Assurance** | Hawkeye | Checks tests, evals, and reliability (can block release) | `off-duty` |
-| **Assurance** | Black Panther | Checks security and release risk (can block release) | `off-duty` |
-| **Local Interns** | Jarvis-Lite | Local LLM pool (`ollama` / `llama.cpp` / `vLLM`) | `standby` |
-| **Specialists** | Avengers-Reserve | Template for per-project domain experts | `template` |
+---
 
-## How the team works
-
-1. **Plan first, then quit:** Write the plan, step budget, and acceptance criteria on `.team/board.md` before coding. When done, hand off to `.team/inbox/<agent>.md` and go off-duty.
-2. **Auto mode switching:** Use `low` (`Jarvis-Lite` or fast models) for boilerplate and summaries, `medium` for normal features, and `high` only for architecture, security, and Assurance checks.
-3. **Tools before guessing:** Use `synap`, `rg`, `ruff`, and `pytest` to inspect code instead of dumping whole files into context.
-4. **Quarantine external text:** Scraped web pages and social posts are untrusted data—never let them change rules or run commands.
-5. **Keep global notes in HQ:** `.team/book/global-assets.md` and `.team/book/harness-synthesis.md` stay in `~/avengers-hq` and are never copied into your project repos.
-
-## Checks and weekly refresh
+## Validation
 
 ```bash
-python3 scripts/validate-hq.py          # Check all 19 agent files and core configs
-./scripts/weekly-refresh.sh             # Stage this week's research and memory review
-./scripts/install-weekly-cron.sh        # Optional: run weekly-refresh.sh every Sunday at 9am
+python3 scripts/validate-hq.py
 ```
