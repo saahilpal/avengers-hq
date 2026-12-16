@@ -12,14 +12,23 @@ A central multi-agent setup for software projects. Keep one shared copy of your 
 
 ## Setup
 
-Clone the HQ repo once and run the installer:
+### Option 1: Install as a CLI package (Node/npm)
+
+```bash
+npm install -g github:saahilpal/marvels-hq
+# or from a local clone:
+git clone https://github.com/saahilpal/marvels-hq.git ~/marvels-hq
+cd ~/marvels-hq && npm link
+```
+
+### Option 2: Shell installer (no Node required)
 
 ```bash
 git clone https://github.com/saahilpal/marvels-hq.git ~/marvels-hq
 cd ~/marvels-hq && ./install.sh
 ```
 
-This links `marvels` and `fury` into `~/.local/bin/`.
+Both options give you `marvels` and `fury` in your `PATH`.
 
 ### Using it in a project
 

@@ -1,0 +1,28 @@
+{
+  "name": "marvels-hq",
+  "version": "1.0.0",
+  "description": "Central multi-agent AI company HQ with one-command repo attach and zero git pollution.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/saahilpal/marvels-hq.git"
+  },
+  "bin": {
+    "marvels": "./bin/marvels",
+    "fury": "./bin/marvels"
+  },
+  "files": [
+    "AGENTS.md",
+    "README.md",
+    "install.sh",
+    "bin/",
+    "adapters/",
+    "hooks/",
+    "scripts/",
+    ".agents/",
+    ".team/constitution.md",
+    ".team/org-chart.md",
+    ".team/book/",
+    ".team/proposals/"
+  ]
+}
