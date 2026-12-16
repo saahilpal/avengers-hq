@@ -8,3 +8,4 @@
 | Global HQ Reference Catalog | Central HQ-only catalog of workflows, scrapers, red-team repos, and engineering books | `.team/book/global-assets.md` |
 | Web Scraper Proposal | Architecture and evaluation proposal for Sutra AI web/social scraping | `.team/proposals/web-scraper-proposal.md` |
 | Workflow Superpowers Upgrade | Proposal for upgrading Sutra AI agentic workflows with disciplined SDLC patterns | `.team/proposals/workflow-superpowers-upgrade.md` |
+| Harness Synthesis & AI Terms | Best-of-all-harnesses architecture + modern AI engineering glossary (HQ only) | `.team/book/harness-synthesis.md` |

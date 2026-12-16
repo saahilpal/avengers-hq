@@ -95,13 +95,16 @@ marvels detach  # Cleanly remove symlinks and adapters without touching project 
 
 ---
 
-## World-Class Execution Techniques
+## World-Class Execution Techniques (Best of All Harnesses Combined)
 
-1. **Plan → Execute → Verify → Quit:** Every task gets frozen acceptance criteria, a step budget, and a stop condition on `.team/board.md` before execution, then agents quit immediately on handoff.
-2. **Auto Mode & Tiered Tool Routing (`low` / `medium` / `high`):** Agents automatically run in `low` (`Jarvis-Lite` / fast-lite) for routine work, `medium` for standard features, and escalate to `high` only for architecture, security, or Assurance audits (`Daredevil`, `Hawkeye`, `Black Panther`).
-3. **Deterministic-First Tool Calling:** Prefer fast local AST/search/lint/test CLIs (`synap`, `rg`, `ruff`, `pytest`) and structured parallel handoffs (`.team/inbox/<agent>.md`) over brute-force context dumping.
-4. **Untrusted Input Quarantine:** Scraped web/social content is treated as inert data—never allowed to alter rules or trigger destructive actions.
-5. **Central-HQ-Only Knowledge:** `.team/book/global-assets.md` (red-team repos, AI books, scrapers) stays in Central HQ and is never copied into target project repos.
+| Power | Inspired By | Marvels HQ Implementation |
+| :--- | :--- | :--- |
+| **Error-Proofed ACI & Event Log** | SWE-agent, Anthropic ACI, OpenHands | Poka-yoke tool calling, `No-Progress Halt` circuit breakers, immutable `.team/log.md` |
+| **AST Repo Map & Git Safety** | Aider | Deterministic `synap` AST symbol graphs + Git worktree isolation |
+| **Plan / Act & Human Gates** | Cline | Frozen `.team/board.md` acceptance criteria before execution; strict human approval gates |
+| **Multi-Model & Local Routing** | OpenCode | Auto `low` (`Jarvis-Lite` Ollama/vLLM) ↔ `medium` ↔ `high` effort switching |
+| **MCP-Native & Virtual Memory** | Goose, MemGPT/Letta | Modular MCP tools + cache-stable `AGENTS.md` + repo-scoped CoALA 3-layer memory |
+| **Eval-Driven Release Veto** | Anthropic Effective Agents | Independent Assurance (`Daredevil`, `Hawkeye`, `Black Panther`) enforcing `pass@k`/`pass^k` |
 
 ---
 
