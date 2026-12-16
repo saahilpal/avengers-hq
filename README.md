@@ -48,6 +48,8 @@ avengers detach     # Remove symlinks and adapters without touching your code
 
 ## Meet the Avengers
 
+![Avengers HQ Units](assets/avengers-team-poster.jpg)
+
 Every member has one clear job, a 5-person researched playbook, and zero overlap.
 
 | Unit | Avenger | Role | How They Work |
