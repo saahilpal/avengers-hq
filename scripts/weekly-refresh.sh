@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
 # Marvels HQ — Weekly Self-Improvement Trigger
-# Validates HQ integrity and stages a weekly refresh brief in .team/inbox/weekly-refresh.md.
+# Validates HQ integrity and stages a weekly refresh brief in .team/inbox/.
 # Never installs packages/skills or pushes to main automatically (human approval required).
 set -euo pipefail
 
 HQ_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WEEK_ID="$(date +%Y-W%V)"
 DATE_STR="$(date +%Y-%m-%d)"
-INBOX_FILE="$HQ_ROOT/.team/inbox/weekly-refresh.md"
+INBOX_FILE="$HQ_ROOT/.team/inbox/weekly-refresh-${WEEK_ID}.md"
 
 python3 "$HQ_ROOT/scripts/validate-hq.py"
+
+if [ -f "$INBOX_FILE" ] && grep -q "^Status: pending_review" "$INBOX_FILE"; then
+  echo "Weekly brief $INBOX_FILE already pending review; skipping overwrite."
+  exit 0
+fi
 
 cat > "$INBOX_FILE" <<EOF
 # Weekly Self-Improvement Trigger ($WEEK_ID — $DATE_STR)

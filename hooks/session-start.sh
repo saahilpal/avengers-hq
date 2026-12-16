@@ -2,7 +2,12 @@
 # Marvels HQ — Lightweight SessionStart Hook
 set -euo pipefail
 
-AGENT="${1:-fury}"
+RAW_AGENT="${1:-fury}"
+if [[ ! "$RAW_AGENT" =~ ^[a-z0-9_-]+$ ]]; then
+  echo "Error: invalid agent identifier '$RAW_AGENT'." >&2
+  exit 1
+fi
+AGENT="$RAW_AGENT"
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 
 echo "=== Marvels HQ SessionStart ($AGENT) ==="

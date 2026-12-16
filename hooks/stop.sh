@@ -2,7 +2,12 @@
 # Marvels HQ — Lightweight Stop Hook
 set -euo pipefail
 
-AGENT="${1:-fury}"
+RAW_AGENT="${1:-fury}"
+if [[ ! "$RAW_AGENT" =~ ^[a-z0-9_-]+$ ]]; then
+  echo "Error: invalid agent identifier '$RAW_AGENT'." >&2
+  exit 1
+fi
+AGENT="$RAW_AGENT"
 LESSON="${2:-}"
 CONFIDENCE="${3:-0.7}"
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
@@ -25,7 +30,13 @@ EOF
 fi
 
 if [ -n "$LESSON" ]; then
-  printf -- "- [%s | confidence: %s] %s\n" "$DATE_STR" "$CONFIDENCE" "$LESSON" >> "$MEM_FILE"
+  LINE_COUNT="$(wc -l < "$MEM_FILE" | tr -d ' ')"
+  if [ "$LINE_COUNT" -ge 200 ]; then
+    echo "[$AGENT] Memory cap reached (200 lines); prune before appending." >&2
+  else
+    SAFE_LESSON="$(printf '%s' "$LESSON" | tr '\n' ' ' | cut -c1-240)"
+    printf -- "- [%s | confidence: %s] %s\n" "$DATE_STR" "$CONFIDENCE" "$SAFE_LESSON" >> "$MEM_FILE"
+  fi
 fi
 
 echo "[$AGENT] Stop hook complete: memory updated at $MEM_FILE. Agent now off-duty."

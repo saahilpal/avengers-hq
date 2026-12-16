@@ -34,6 +34,7 @@ EXPECTED_AGENTS = [
     ".agents/forge/agents/thor.md",
     ".agents/chaos/agents/loki.md",
     ".agents/chaos/agents/widow.md",
+    ".agents/chaos/agents/punisher.md",
     ".agents/chaos/agents/hulk.md",
     ".agents/archive/agents/vision.md",
     ".agents/archive/agents/xavier.md",

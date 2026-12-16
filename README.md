@@ -83,6 +83,7 @@ It also drops thin pointer files for `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and 
 | **Forge** | Thor | Coding, testing, performance, release prep | `off-duty` |
 | **Chaos** | Loki | Edge cases, failure testing, breaking assumptions | `off-duty` |
 | **Chaos** | Black Widow | Security, privacy, threat modelling | `off-duty` |
+| **Chaos** | Punisher | Authorized red-team & workflow gap-hunter (`Claude-Red` taxonomy) | `off-duty` |
 | **Chaos** | Hulk | Emergency deep review (only runs when you name him) | `off-duty` |
 | **Archive** | Vision | Decision logs, audits, PIPs | `off-duty` |
 | **Archive** | Professor X | Knowledge base and repo memory cleanup | `off-duty` |

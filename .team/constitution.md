@@ -19,7 +19,7 @@
 - **Product:** Discovery, PRDs, frozen acceptance criteria, roadmaps (`Captain America`).
 - **Design:** UX flows and interaction (`Shuri`); design systems and accessibility (`Scarlet Witch`).
 - **Forge:** Architecture, context design, local LLM wiring (`Iron Man`); coding, tests, release prep (`Thor`).
-- **Chaos:** Edge cases and stress testing (`Loki`); security and threat modelling (`Black Widow`); human-only emergency specialist (`Hulk` — only runs when named by the human).
+- **Chaos:** Edge cases and stress testing (`Loki`); security and threat modelling (`Black Widow`); authorized red-team and workflow gap hunting (`Punisher`); human-only emergency specialist (`Hulk` — only runs when named by the human).
 - **Archive:** Decision logs and PIPs (`Vision`); repo memory cleanup (`Professor X`); meeting notes and runbooks (`Wong`).
 - **Assurance:** Fact-checking (`Daredevil`), evals/`pass@k` (`Hawkeye`), security/release checks (`Black Panther`). Can block any release.
 
