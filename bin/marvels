@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# Marvels HQ (`marvels`) — One-Command Repo Attach / Status / Boot / Detach CLI
+set -euo pipefail
+
+SCRIPT_PATH="${BASH_SOURCE[0]}"
+while [ -L "$SCRIPT_PATH" ]; do
+  LINK_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
+  SCRIPT_PATH="$(readlink "$SCRIPT_PATH")"
+  [[ "$SCRIPT_PATH" != /* ]] && SCRIPT_PATH="$LINK_DIR/$SCRIPT_PATH"
+done
+SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
+HQ_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+INVOKED_AS="$(basename "$0")"
+
+if { [ "$INVOKED_AS" = "fury" ] || [ "$INVOKED_AS" = "marvels" ] || [ "$INVOKED_AS" = "vikram" ]; } && [ $# -eq 0 ]; then
+  CMD="setup"
+else
+  CMD="${1:-status}"
+fi
+
+require_git_repo() {
+  if ! git rev-parse --show-toplevel >/dev/null 2>&1; then
+    echo "Error: current directory is not inside a Git repository." >&2
+    exit 1
+  fi
+  REPO_ROOT="$(git rev-parse --show-toplevel)"
+}
+
+ensure_exclude() {
+  local exclude_file="$REPO_ROOT/.git/info/exclude"
+  local pattern="$1"
+  mkdir -p "$(dirname "$exclude_file")"
+  touch "$exclude_file"
+  if ! grep -Fxq "$pattern" "$exclude_file"; then
+    echo "$pattern" >> "$exclude_file"
+  fi
+}
+
+cmd_init() {
+  require_git_repo
+  if [ "$REPO_ROOT" = "$HQ_ROOT" ]; then
+    echo "Error: already inside Central HQ ($HQ_ROOT)." >&2
+    exit 1
+  fi
+
+  mkdir -p "$REPO_ROOT/.agents/memory" "$REPO_ROOT/.team/inbox" "$REPO_ROOT/.team/book" "$REPO_ROOT/.cursor/rules"
+
+  if [ -L "$REPO_ROOT/.agents/hq" ] || [ ! -e "$REPO_ROOT/.agents/hq" ]; then
+    ln -sfn "$HQ_ROOT/.agents" "$REPO_ROOT/.agents/hq"
+  else
+    echo "Warning: $REPO_ROOT/.agents/hq exists and is not a symlink; skipping." >&2
+  fi
+
+  if [ ! -f "$REPO_ROOT/.team/constitution.md" ]; then
+    cp "$HQ_ROOT/.team/constitution.md" "$REPO_ROOT/.team/constitution.md"
+  fi
+  [ -f "$REPO_ROOT/.team/board.md" ] || cat > "$REPO_ROOT/.team/board.md" <<'EOF'
+# Repo Task Board
+
+| TaskID | Owner | Tier | Model (Cloud/Intern) | Objective | Plan | Step Budget | Stop Condition | Priority | Status | Lock | Acceptance Criteria (Frozen) | Outcome |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+EOF
+  [ -f "$REPO_ROOT/.team/meeting.md" ] || echo "# Repo Meeting Blackboard" > "$REPO_ROOT/.team/meeting.md"
+  [ -f "$REPO_ROOT/.team/log.md" ] || echo "# Repo Decision Log" > "$REPO_ROOT/.team/log.md"
+  [ -f "$REPO_ROOT/.team/book/INDEX.md" ] || echo "# Repo Knowledge Index" > "$REPO_ROOT/.team/book/INDEX.md"
+
+  if [ ! -f "$REPO_ROOT/AGENTS.md" ]; then
+    cp "$HQ_ROOT/adapters/AGENTS.md" "$REPO_ROOT/AGENTS.md"
+    ensure_exclude "AGENTS.md"
+  else
+    echo "Notice: AGENTS.md already exists; preserving user file."
+  fi
+  if [ ! -f "$REPO_ROOT/CLAUDE.md" ]; then
+    cp "$HQ_ROOT/adapters/CLAUDE.md" "$REPO_ROOT/CLAUDE.md"
+    ensure_exclude "CLAUDE.md"
+  fi
+  if [ ! -f "$REPO_ROOT/GEMINI.md" ]; then
+    cp "$HQ_ROOT/adapters/GEMINI.md" "$REPO_ROOT/GEMINI.md"
+    ensure_exclude "GEMINI.md"
+  fi
+  if [ ! -f "$REPO_ROOT/.cursor/rules/marvels.mdc" ]; then
+    cp "$HQ_ROOT/adapters/cursor-marvels.mdc" "$REPO_ROOT/.cursor/rules/marvels.mdc"
+    ensure_exclude ".cursor/rules/marvels.mdc"
+  fi
+
+  ensure_exclude ".agents/hq"
+  ensure_exclude ".agents/memory/"
+  ensure_exclude ".team/"
+
+  echo "Marvels HQ attached to $REPO_ROOT (zero git pollution via .git/info/exclude)."
+}
+
+cmd_status() {
+  require_git_repo
+  echo "Repo: $REPO_ROOT"
+  echo "HQ:   $HQ_ROOT"
+  [ -L "$REPO_ROOT/.agents/hq" ] && echo ".agents/hq -> $(readlink "$REPO_ROOT/.agents/hq")" || echo ".agents/hq: not attached"
+  [ -d "$REPO_ROOT/.agents/memory" ] && echo ".agents/memory: present" || echo ".agents/memory: missing"
+  [ -d "$REPO_ROOT/.team" ] && echo ".team: present" || echo ".team: missing"
+  if command -v ollama >/dev/null 2>&1; then
+    echo "Local LLM (Jarvis-Lite): ollama installed at $(command -v ollama)"
+  else
+    echo "Local LLM (Jarvis-Lite): unavailable"
+  fi
+}
+
+cmd_boot() {
+  require_git_repo
+  "$HQ_ROOT/hooks/session-start.sh" fury
+}
+
+cmd_detach() {
+  require_git_repo
+  if [ -L "$REPO_ROOT/.agents/hq" ]; then
+    rm "$REPO_ROOT/.agents/hq"
+    echo "Removed .agents/hq symlink."
+  fi
+  for f in CLAUDE.md GEMINI.md .cursor/rules/marvels.mdc; do
+    if [ -f "$REPO_ROOT/$f" ] && grep -q "Marvels HQ" "$REPO_ROOT/$f"; then
+      rm "$REPO_ROOT/$f"
+      echo "Removed adapter $f."
+    fi
+  done
+  if [ -f "$REPO_ROOT/AGENTS.md" ] && grep -q "Marvels HQ (\`marvels\`) — Repo Adapter" "$REPO_ROOT/AGENTS.md"; then
+    rm "$REPO_ROOT/AGENTS.md"
+    echo "Removed adapter AGENTS.md."
+  fi
+  echo "Detached Marvels HQ from $REPO_ROOT. (.team/ and .agents/memory/ preserved.)"
+}
+
+case "$CMD" in
+  init|setup)
+    cmd_init
+    "$HQ_ROOT/hooks/session-start.sh" fury
+    ;;
+  status) cmd_status ;;
+  boot) cmd_boot ;;
+  detach) cmd_detach ;;
+  *)
+    echo "Usage: $INVOKED_AS {setup|init|status|boot|detach}" >&2
+    exit 1
+    ;;
+esac

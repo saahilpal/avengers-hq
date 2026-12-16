@@ -1,0 +1,6 @@
+---
+description: Marvels HQ (marvels) company rules pointer
+globs: ["**/*"]
+alwaysApply: true
+---
+Follow `AGENTS.md` and `.team/constitution.md`. Company HQ is symlinked at `.agents/hq/`; repo-scoped memory lives in `.agents/memory/`.

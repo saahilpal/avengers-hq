@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Marvels HQ — Lightweight SessionStart Hook
+set -euo pipefail
+
+AGENT="${1:-fury}"
+REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+
+echo "=== Marvels HQ SessionStart ($AGENT) ==="
+if [ -f "$REPO_ROOT/.team/board.md" ]; then
+  echo "--- Active Board Tasks ---"
+  grep -E "^\|.*(in_progress|todo|blocked)" "$REPO_ROOT/.team/board.md" || echo "No active tasks."
+else
+  echo "No .team/board.md found in $REPO_ROOT."
+fi
+
+MEM_FILE="$REPO_ROOT/.agents/memory/${AGENT}.md"
+if [ -f "$MEM_FILE" ]; then
+  echo "--- Repo Memory ($AGENT) ---"
+  head -n 60 "$MEM_FILE"
+else
+  echo "No repo-scoped memory at $MEM_FILE (will initialize on first write)."
+fi

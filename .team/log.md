@@ -1,0 +1,6 @@
+# Marvels HQ — Decision & Audit Log
+
+| Date | Actor | Decision / Event | Evidence / Reference |
+| :--- | :--- | :--- | :--- |
+| 2026-12-16 | Nick Fury | Initialized **Marvels HQ** (`marvels`) from Sutra AI blueprint, upgrading to Marvel superhero roster and deterministic `scripts/validate-hq.py` governance. | `.team/constitution.md` |
+| 2026-12-16 | Nick Fury | Completed `HQ-003`: Rebranded HQ to **Marvels HQ** (`marvels`), converted all 17 agents + `Jarvis-Lite` + `Avengers-Reserve` to Marvel superheroes, added `install.sh`, `README.md`, and `scripts/validate-hq.py`. | `scripts/validate-hq.py` |
