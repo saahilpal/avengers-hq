@@ -9,3 +9,4 @@
 | 2026-12-16 | Nick Fury | Added weekly self-improvement loop (`scripts/weekly-refresh.sh`, `scripts/install-weekly-cron.sh`, Constitution §12) with human approval gates on installs. | `scripts/weekly-refresh.sh` |
 | 2026-12-16 | Punisher / Nick Fury | Created **Punisher** (`.agents/chaos/agents/punisher.md`) from `SnailSploit/Claude-Red` taxonomy; ran first gap audit (`.team/inbox/punisher.md`) and patched P0 hook path-traversal, 200-line memory cap, cron quoting, and weekly brief overwrite protection. | `.team/inbox/punisher.md` |
 | 2026-12-16 | Nick Fury | Locked in plain, simple English communication rule and human-boss behavior standards in `AGENTS.md` and `.team/constitution.md`. | `AGENTS.md`, `.team/constitution.md` |
+| 2026-12-16 | Nick Fury | Renamed HQ to **Avengers HQ** (`avengers`) with `avengers assemble` setup command and `avengers-hq` package. | `bin/avengers`, `package.json` |

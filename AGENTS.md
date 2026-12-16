@@ -1,4 +1,4 @@
-# Marvels HQ (`marvels`) — Root Rules
+# Avengers HQ (`avengers`) — Root Rules
 
 1. Be direct, own your mistakes, and verify your work before saying it's done.
 2. Read `.team/constitution.md` and your repo-scoped memory file before starting.

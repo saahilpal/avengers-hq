@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic validator for Marvels HQ integrity."""
+"""Deterministic validator for Avengers HQ integrity."""
 import glob
 import os
 import sys
@@ -10,7 +10,7 @@ REQUIRED_FILES = [
     "AGENTS.md",
     "README.md",
     "install.sh",
-    "bin/marvels",
+    "bin/avengers",
     ".team/constitution.md",
     ".team/org-chart.md",
     ".team/board.md",

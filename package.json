@@ -1,15 +1,15 @@
 {
-  "name": "marvels-hq",
+  "name": "avengers-hq",
   "version": "1.0.0",
-  "description": "Central multi-agent AI company HQ with one-command repo attach and zero git pollution.",
+  "description": "Central multi-agent AI company HQ with one-command repo attach (`avengers assemble`) and zero git pollution.",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/saahilpal/marvels-hq.git"
+    "url": "https://github.com/saahilpal/avengers-hq.git"
   },
   "bin": {
-    "marvels": "./bin/marvels",
-    "fury": "./bin/marvels"
+    "avengers": "./bin/avengers",
+    "fury": "./bin/avengers"
   },
   "files": [
     "AGENTS.md",

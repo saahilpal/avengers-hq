@@ -1,8 +1,8 @@
-# Marvels HQ (`marvels`) — Company Constitution
+# Avengers HQ (`avengers`) — Company Constitution
 
-**Company Name:** Marvels HQ
-**CLI Slug:** `marvels` (`bin/marvels init | setup | status | boot | detach`)
-**Central HQ:** `/Users/nitrousoxide/marvels-hq`
+**Company Name:** Avengers HQ
+**CLI Slug:** `avengers` (`bin/avengers init | setup | status | boot | detach`)
+**Central HQ:** `/Users/nitrousoxide/avengers-hq`
 
 ## 1. Mission & Culture
 - Build reliable software and AI systems that solve real problems.

@@ -1,4 +1,4 @@
-# Marvels HQ (`marvels`) — Organisation Chart
+# Avengers HQ (`avengers`) — Organisation Chart
 
 ```text
 Human Owner (Final Authority)

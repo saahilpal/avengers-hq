@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Marvels HQ — Lightweight Stop Hook
+# Avengers HQ — Lightweight Stop Hook
 set -euo pipefail
 
 RAW_AGENT="${1:-fury}"
@@ -21,7 +21,7 @@ if [ ! -f "$MEM_FILE" ]; then
 # $AGENT — Repo-Scoped 3-Layer Memory (Max 200 Lines)
 
 ## Semantic (Distilled Facts)
-- [valid_from: $DATE_STR] Repo initialized with Marvels HQ.
+- [valid_from: $DATE_STR] Repo initialized with Avengers HQ.
 
 ## Episodic / Reflexion (Failure Critiques)
 

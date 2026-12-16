@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Marvels HQ — Lightweight SessionStart Hook
+# Avengers HQ — Lightweight SessionStart Hook
 set -euo pipefail
 
 RAW_AGENT="${1:-fury}"
@@ -10,7 +10,7 @@ fi
 AGENT="$RAW_AGENT"
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 
-echo "=== Marvels HQ SessionStart ($AGENT) ==="
+echo "=== Avengers HQ SessionStart ($AGENT) ==="
 if [ -f "$REPO_ROOT/.team/board.md" ]; then
   echo "--- Active Board Tasks ---"
   grep -E "^\|.*(in_progress|todo|blocked)" "$REPO_ROOT/.team/board.md" || echo "No active tasks."

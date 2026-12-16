@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Marvels HQ (`marvels`) — One-Command Repo Attach / Status / Boot / Detach CLI
+# Avengers HQ (`avengers`) — One-Command Repo Attach / Status / Boot / Detach CLI
 set -euo pipefail
 
 SCRIPT_PATH="${BASH_SOURCE[0]}"
@@ -12,8 +12,8 @@ SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
 HQ_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 INVOKED_AS="$(basename "$0")"
 
-if { [ "$INVOKED_AS" = "fury" ] || [ "$INVOKED_AS" = "marvels" ] || [ "$INVOKED_AS" = "vikram" ]; } && [ $# -eq 0 ]; then
-  CMD="setup"
+if { [ "$INVOKED_AS" = "fury" ] || [ "$INVOKED_AS" = "avengers" ]; } && [ $# -eq 0 ]; then
+  CMD="assemble"
 else
   CMD="${1:-status}"
 fi
@@ -78,16 +78,16 @@ EOF
     cp "$HQ_ROOT/adapters/GEMINI.md" "$REPO_ROOT/GEMINI.md"
     ensure_exclude "GEMINI.md"
   fi
-  if [ ! -f "$REPO_ROOT/.cursor/rules/marvels.mdc" ]; then
-    cp "$HQ_ROOT/adapters/cursor-marvels.mdc" "$REPO_ROOT/.cursor/rules/marvels.mdc"
-    ensure_exclude ".cursor/rules/marvels.mdc"
+  if [ ! -f "$REPO_ROOT/.cursor/rules/avengers.mdc" ]; then
+    cp "$HQ_ROOT/adapters/cursor-avengers.mdc" "$REPO_ROOT/.cursor/rules/avengers.mdc"
+    ensure_exclude ".cursor/rules/avengers.mdc"
   fi
 
   ensure_exclude ".agents/hq"
   ensure_exclude ".agents/memory/"
   ensure_exclude ".team/"
 
-  echo "Marvels HQ attached to $REPO_ROOT (zero git pollution via .git/info/exclude)."
+  echo "Avengers HQ attached to $REPO_ROOT (zero git pollution via .git/info/exclude)."
 }
 
 cmd_status() {
@@ -115,21 +115,21 @@ cmd_detach() {
     rm "$REPO_ROOT/.agents/hq"
     echo "Removed .agents/hq symlink."
   fi
-  for f in CLAUDE.md GEMINI.md .cursor/rules/marvels.mdc; do
-    if [ -f "$REPO_ROOT/$f" ] && grep -q "Marvels HQ" "$REPO_ROOT/$f"; then
+  for f in CLAUDE.md GEMINI.md .cursor/rules/avengers.mdc; do
+    if [ -f "$REPO_ROOT/$f" ] && grep -q "Avengers HQ" "$REPO_ROOT/$f"; then
       rm "$REPO_ROOT/$f"
       echo "Removed adapter $f."
     fi
   done
-  if [ -f "$REPO_ROOT/AGENTS.md" ] && grep -q "Marvels HQ (\`marvels\`) — Repo Adapter" "$REPO_ROOT/AGENTS.md"; then
+  if [ -f "$REPO_ROOT/AGENTS.md" ] && grep -q "Avengers HQ (\`avengers\`) — Repo Adapter" "$REPO_ROOT/AGENTS.md"; then
     rm "$REPO_ROOT/AGENTS.md"
     echo "Removed adapter AGENTS.md."
   fi
-  echo "Detached Marvels HQ from $REPO_ROOT. (.team/ and .agents/memory/ preserved.)"
+  echo "Detached Avengers HQ from $REPO_ROOT. (.team/ and .agents/memory/ preserved.)"
 }
 
 case "$CMD" in
-  init|setup)
+  assemble|init|setup)
     cmd_init
     "$HQ_ROOT/hooks/session-start.sh" fury
     ;;
@@ -137,7 +137,7 @@ case "$CMD" in
   boot) cmd_boot ;;
   detach) cmd_detach ;;
   *)
-    echo "Usage: $INVOKED_AS {setup|init|status|boot|detach}" >&2
+    echo "Usage: $INVOKED_AS {assemble|init|setup|status|boot|detach}" >&2
     exit 1
     ;;
 esac
