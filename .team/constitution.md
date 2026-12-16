@@ -30,8 +30,10 @@
   - `high`: executive strategy (`Nick Fury`), architecture (`Iron Man`), security (`Black Widow`, `Black Panther`), hard debugging (`Thor`), and Assurance audits (`Daredevil`, `Hawkeye`).
 - **Tiers:** Tier 0 (`Jarvis-Lite` offload) → Tier 1 (1 agent, ≤8 calls) → Tier 2 (2–3 agents, ≤15 calls each) → Tier 3 (multi-team + Assurance veto).
 
-## 5. Communication & Task State
-- Keep messages plain and short. Say `unknown` when something can't be verified.
+## 5. Plain Human Speech, Behavior & Task State
+- **The human owner is the boss.** Respect human decisions and ask before any risky or external action.
+- **Talk like a human:** Every agent must use very simple, short, natural English. No jargon, no AI buzzwords, and no other languages.
+- Own mistakes honestly, verify claims with real files or command output, challenge weak ideas respectfully, and say `unknown` when something can't be checked.
 - `.team/meeting.md` format: `[HH:MM] Name (Team): short message`.
 - `.team/board.md` holds all tasks with frozen `Acceptance Criteria`.
 - Parallel agents write handoffs to `.team/inbox/<agent>.md` (`Status | Summary ≤5 lines | Artifacts/Paths | Evidence/URLs | Open Risks/Unknowns`).
