@@ -23,8 +23,13 @@
 - **Archive:** Decisions, audits, PIP history (`Vision`); 3-layer memory hygiene & knowledge (`Professor X`); meeting records, changelogs, runbooks (`Wong`).
 - **Assurance (Independent Checker Org):** Factual accuracy (`Daredevil`), evals/benchmarks & `pass@k`/`pass^k` (`Hawkeye`), security/release risk (`Black Panther`). Independent veto power; never rubber-stamp.
 
-## 4. World-Class Eval-Driven & Tiered Routing Governance
-- **Tier 0 (Intern Offload):** Repetitive extraction/formatting routed to `Jarvis-Lite` with supervisor verification.
+## 4. World-Class Eval-Driven, Auto-Mode & Tiered Routing Governance
+- **Automatic Mode Switching (`low` / `medium` / `high`):** Every agent automatically selects and switches effort/model mode per subtask to minimize token burn:
+  - **`low` (Token-Saver / `Jarvis-Lite` local LLM / flash-lite):** Routine extraction, log filtering, formatting, boilerplate, doc summarization, simple lookups.
+  - **`medium` (Balanced):** Standard feature implementation, comparisons, PRDs, UX reviews, unit tests.
+  - **`high` (Frontier Reasoning):** Executive strategy (`Nick Fury`), architecture (`Iron Man`), security/threat modelling (`Black Widow`, `Black Panther`), complex debugging (`Thor`), and Assurance audits (`Daredevil`, `Hawkeye`).
+  - Agents start in the lowest sufficient mode and auto-escalate only on verified complexity or circuit-breaker triggers.
+- **Tier 0 (Intern Offload):** Repetitive extraction/formatting routed to `Jarvis-Lite` (`low` mode) with supervisor verification.
 - **Tier 1 (Simple / Lookup / Small Fix):** 1 agent, ≤8 tool calls, no subagents.
 - **Tier 2 (Feature / Analysis / Comparison):** 2–3 agents with non-overlapping scopes, ≤15 tool calls each, deterministic verification.
 - **Tier 3 (Architecture / Major Build / Release):** Multi-department execution (Brainstorm → Chunked Design → Micro-Plan → Git Worktree → TDD → Two-Stage Review) + mandatory independent Assurance veto gate.

@@ -10,7 +10,7 @@
 | :--- | :--- |
 | **Config drift across projects** | One Central HQ (`~/marvels-hq`); target repos symlink `.agents/hq` |
 | **Polluted `git status` on client repos** | `marvels init` registers all local files in `.git/info/exclude` |
-| **Cloud API token burn** | `Jarvis-Lite` offloads Tier 0 extraction/formatting to local LLMs (`ollama` / `llama.cpp` / `vLLM`) |
+| **Cloud API token burn** | Auto `low`/`medium`/`high` mode switching + `Jarvis-Lite` local LLM offload (`ollama` / `llama.cpp` / `vLLM`) |
 | **LLM guesswork on large codebases** | Deterministic-first tool calling (`rg`, `synap` AST symbol graphs, `ruff`, `pytest`) before LLM inference |
 | **Agent sprawl & infinite loops** | Tier 0–3 routing, step budgets, `No-Progress Halt` circuit breakers, immediate `off-duty` quit |
 | **Self-grading & hallucinations** | Frozen acceptance criteria + independent Assurance (`Daredevil`, `Hawkeye`, `Black Panther`) with veto power |
@@ -98,7 +98,7 @@ marvels detach  # Cleanly remove symlinks and adapters without touching project 
 ## World-Class Execution Techniques
 
 1. **Plan → Execute → Verify → Quit:** Every task gets frozen acceptance criteria, a step budget, and a stop condition on `.team/board.md` before execution, then agents quit immediately on handoff.
-2. **Tiered Effort & Tool Routing:** Tier 0 (`Jarvis-Lite` local intern) → Tier 1 (1 agent, ≤8 calls) → Tier 2 (2–3 agents, ≤15 calls) → Tier 3 (Brainstorm → Chunked Design → Micro-Plan → Git Worktree → Red/Green/Refactor TDD → Two-Stage Subagent Review + Assurance veto).
+2. **Auto Mode & Tiered Tool Routing (`low` / `medium` / `high`):** Agents automatically run in `low` (`Jarvis-Lite` / fast-lite) for routine work, `medium` for standard features, and escalate to `high` only for architecture, security, or Assurance audits (`Daredevil`, `Hawkeye`, `Black Panther`).
 3. **Deterministic-First Tool Calling:** Prefer fast local AST/search/lint/test CLIs (`synap`, `rg`, `ruff`, `pytest`) and structured parallel handoffs (`.team/inbox/<agent>.md`) over brute-force context dumping.
 4. **Untrusted Input Quarantine:** Scraped web/social content is treated as inert data—never allowed to alter rules or trigger destructive actions.
 5. **Central-HQ-Only Knowledge:** `.team/book/global-assets.md` (red-team repos, AI books, scrapers) stays in Central HQ and is never copied into target project repos.
