@@ -19,11 +19,11 @@ else
 fi
 
 require_git_repo() {
-  if ! git rev-parse --show-toplevel >/dev/null 2>&1; then
+  if ! git -c core.fsmonitor=false -c core.hooksPath=/dev/null rev-parse --show-toplevel >/dev/null 2>&1; then
     echo "Error: current directory is not inside a Git repository." >&2
     exit 1
   fi
-  REPO_ROOT="$(git rev-parse --show-toplevel)"
+  REPO_ROOT="$(git -c core.fsmonitor=false -c core.hooksPath=/dev/null rev-parse --show-toplevel)"
 }
 
 resolve_exclude_file() {
@@ -53,9 +53,13 @@ install_adapter() {
   local dest="$REPO_ROOT/$rel_dest"
   mkdir -p "$(dirname "$dest")"
 
-  if [ ! -f "$dest" ]; then
+  if [ ! -e "$dest" ] && [ ! -L "$dest" ]; then
     cp "$src" "$dest"
     ensure_exclude "$rel_dest"
+    return
+  fi
+  if [ -L "$dest" ]; then
+    echo "Warning: $rel_dest is a symlink; skipping overwrite." >&2
     return
   fi
 
@@ -95,8 +99,9 @@ wire_claude_hooks() {
     ensure_exclude ".claude/settings.local.json"
   fi
   python3 - "$settings" "$HQ_ROOT/hooks/avengers-hook.py" <<'PY'
-import json, os, sys
+import json, os, shlex, sys
 settings_path, hook_py = sys.argv[1:3]
+q_hook = shlex.quote(hook_py)
 data = {}
 if os.path.exists(settings_path):
     try:
@@ -107,11 +112,11 @@ if os.path.exists(settings_path):
 
 hooks = data.setdefault("hooks", {})
 specs = [
-    ("SessionStart", None, f'python3 "{hook_py}" SessionStart'),
-    ("PreToolUse", "Bash|Edit|Write", f'python3 "{hook_py}" PreToolUse'),
-    ("PostToolUse", "Edit|Write|Bash", f'python3 "{hook_py}" PostToolUse'),
-    ("PreCompact", None, f'python3 "{hook_py}" PreCompact'),
-    ("Stop", None, f'python3 "{hook_py}" Stop'),
+    ("SessionStart", None, f'python3 {q_hook} SessionStart'),
+    ("PreToolUse", "Bash|Edit|Write", f'python3 {q_hook} PreToolUse'),
+    ("PostToolUse", "Edit|Write|Bash", f'python3 {q_hook} PostToolUse'),
+    ("PreCompact", None, f'python3 {q_hook} PreCompact'),
+    ("Stop", None, f'python3 {q_hook} Stop'),
 ]
 for event, matcher, cmd in specs:
     entries = hooks.setdefault(event, [])
@@ -456,11 +461,11 @@ cmd_detach() {
   detach_adapter ".cursor/rules/avengers.mdc"
   unwire_claude_hooks
   unwire_gemini_hooks
-  if [ -f "$REPO_ROOT/opencode.json" ] && grep -q '"AGENTS.md"' "$REPO_ROOT/opencode.json"; then
+  if [ -f "$REPO_ROOT/opencode.json" ] && [ "$(tr -d ' \n' < "$REPO_ROOT/opencode.json")" = '{"instructions":["AGENTS.md"]}' ]; then
     rm "$REPO_ROOT/opencode.json"
     echo "Removed opencode.json."
   fi
-  if [ -f "$REPO_ROOT/.aider.conf.yml" ] && grep -q "AGENTS.md" "$REPO_ROOT/.aider.conf.yml"; then
+  if [ -f "$REPO_ROOT/.aider.conf.yml" ] && [ "$(tr -d ' \n' < "$REPO_ROOT/.aider.conf.yml")" = "read:-AGENTS.md" ]; then
     rm "$REPO_ROOT/.aider.conf.yml"
     echo "Removed .aider.conf.yml."
   fi
@@ -508,8 +513,22 @@ case "$CMD" in
     python3 "$HQ_ROOT/scripts/hq-cli.py" "$REPO_ROOT" "$HQ_ROOT" verify
     ;;
   detach) cmd_detach ;;
+  help|-h|--help)
+    cat <<EOF
+Avengers HQ ($INVOKED_AS) — Autonomous Multi-Hero Engineering OS
+Commands:
+  assemble | init | setup   Attach HQ (.hq/, .agents/skills/, hooks, adapters)
+  run "<mission>"           Run 9-stage autonomous mission (--resume <id>)
+  wire <provider|auto>      Wire LLM backend (ollama, openai, anthropic, gemini)
+  doctor | status | boot    Check capabilities, runtime health, and SessionStart
+  board | inbox | memory    DAG CAS board, Maildir inbox, CoALA SQLite memory
+  spawn | gate | merge|reap Worktree swarm, Tier 3 gate, merge queue, reaper
+  skill | de-slop | evolve  Mark-to-install skills, anti-slop, safe evolution
+  audit | verify | map|intern|detach
+EOF
+    ;;
   *)
-    echo "Usage: $INVOKED_AS {assemble|wire|run|de-slop|evolve|status|boot|doctor|board|inbox|spawn|gate|memory|merge|reap|skill|audit|verify|intern|map|detach}" >&2
+    echo "Usage: $INVOKED_AS {assemble|run|wire|doctor|board|inbox|memory|spawn|gate|merge|reap|skill|de-slop|evolve|audit|verify|intern|map|status|boot|detach}" >&2
     exit 1
     ;;
 esac

@@ -13,6 +13,8 @@ def _discover_hq_skills(hq_root: str) -> dict[str, str]:
     if os.path.isdir(root_orch):
         found["avengers-orchestrator"] = root_orch
     agents_dir = os.path.join(hq_root, ".agents")
+    if not os.path.isdir(agents_dir):
+        return found
     for dept in sorted(os.listdir(agents_dir)):
         sdir = os.path.join(agents_dir, dept, "skills")
         if not os.path.isdir(sdir):

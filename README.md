@@ -39,9 +39,15 @@ avengers assemble
 
 Other commands:
 ```bash
-avengers status     # Check HQ link, repo memory, and Jarvis-Lite local LLM status
-avengers boot       # Print Nick Fury's SessionStart briefing
-avengers detach     # Remove symlinks and adapters without touching your code
+avengers run "<mission>"   # Run 9-stage Superpowers mission (--resume <id>)
+avengers wire <provider>   # Wire Ollama, LM Studio, vLLM, OpenAI, Anthropic, Gemini
+avengers doctor | status   # Check capabilities, hooks, skills, and Jarvis-Lite
+avengers board | inbox     # DAG CAS board + Maildir inbox
+avengers memory | skill    # CoALA SQLite memory + .hq/skills.toml manager
+avengers spawn | gate | merge | reap  # Worktree swarm + Assurance gate
+avengers de-slop | evolve | audit | verify  # Anti-slop, safe evolution, MCP03/ratchet checks
+avengers intern "<prompt>" # Offload low-tier task to local Jarvis-Lite (Ollama)
+avengers map | boot | detach  # synap AST map, SessionStart, or clean detach
 ```
 
 ---
@@ -100,14 +106,15 @@ flowchart LR
 
 1. **Plan → Do → Check → Quit:** Every task gets a plan, step budget, and frozen acceptance criteria on `.team/board.md`. When done, the agent writes its handoff to `.team/inbox/` and goes `off-duty`.
 2. **Auto Mode Switching (`low` / `medium` / `high`):** Agents automatically run in `low` (`Jarvis-Lite` or fast models) for routine tasks, `medium` for features, and `high` only for architecture, security, and Assurance checks.
-3. **Zero Git Pollution:** `avengers assemble` symlinks `.agents/hq`, creates repo-scoped `.team/` and `.agents/memory/`, wires `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and `.cursor/rules/avengers.mdc`, and hides them locally in `.git/info/exclude`.
-4. **Simple Human English:** Every agent talks in plain, short English—no jargon, no filler, and `unknown` whenever something cannot be verified.
-5. **Weekly Self-Improvement:** Run `./scripts/weekly-refresh.sh` (or `./scripts/install-weekly-cron.sh` for Sunday 9am runs) to scan new tools, clean memory, and stage proposals for your approval.
+3. **Zero Git Pollution:** `avengers assemble` creates `.hq/` (`heroes/`, `board.md`, `meeting.md`, `log.md`, `memory/`, `inbox/`), links all 15 department `SKILL.md` weapons into `.agents/skills/`, exports all 18 named Heroes to `.claude/agents/`, wires `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursor/rules/avengers.mdc`, `opencode.json`, `.aider.conf.yml`, plus Claude/Gemini hooks, and hides them locally via `.git/info/exclude`.
+4. **Simple Human English:** Every Hero talks in plain, short English—no jargon, no filler, and `unknown` whenever something cannot be verified.
+5. **Safe Self-Improvement:** Run `avengers evolve` (or `./scripts/weekly-refresh.sh`) to scan trending repos, run ToxicSkills quarantine + SHA-256 `pass^3` locks, and stage proposals for your approval.
 
 ---
 
 ## Validation
 
 ```bash
-python3 scripts/validate-hq.py
+avengers doctor && avengers audit && avengers verify
+python3 scripts/test-hq-v2.py && python3 scripts/validate-hq.py
 ```

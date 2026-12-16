@@ -148,7 +148,7 @@ def _scan_dead_skills(repo_root: str) -> list[dict]:
                 evt = json.loads(line)
                 if evt.get("skill") and datetime.fromisoformat(evt["ts"]) >= cutoff:
                     active.add(evt["skill"])
-            except (json.JSONDecodeError, KeyError, ValueError):
+            except (json.JSONDecodeError, KeyError, ValueError, TypeError):
                 continue
     skills_dir = os.path.join(repo_root, ".agents/skills")
     if not os.path.isdir(skills_dir):

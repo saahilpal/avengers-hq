@@ -104,9 +104,10 @@ def chat_completion(
         payload = {
             "model": model,
             "max_tokens": max_tokens,
-            "reasoning_effort": "none",
             "messages": [{"role": "user", "content": prompt}],
         }
+        if "11434" in base_url:
+            payload["reasoning_effort"] = "none"
 
     req = urllib.request.Request(
         url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST"
@@ -124,11 +125,14 @@ def chat_completion(
             content = body["choices"][0]["message"]["content"]
         return ToolResult(ok=True, data={"model": model, "text": content})
     except urllib.error.HTTPError as exc:
+        code = exc.code
+        msg = str(exc)
+        exc.close()
         return ToolResult(
             ok=False,
-            error_code=f"HTTP_{exc.code}",
-            retryable=exc.code >= 500,
-            data=str(exc),
+            error_code=f"HTTP_{code}",
+            retryable=code >= 500,
+            data=msg,
         )
     except (urllib.error.URLError, TimeoutError, OSError, KeyError, IndexError) as exc:
         return ToolResult(

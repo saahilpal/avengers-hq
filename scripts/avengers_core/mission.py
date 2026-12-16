@@ -16,23 +16,32 @@ from .swarm import merge_worker, spawn_worker
 
 HERO_PATHS = {
     "fury": ".agents/leadership/agents/fury.md",
+    "nick-fury": ".agents/leadership/agents/fury.md",
     "stark": ".agents/forge/agents/stark.md",
+    "iron-man": ".agents/forge/agents/stark.md",
     "thor": ".agents/forge/agents/thor.md",
     "loki": ".agents/chaos/agents/loki.md",
     "widow": ".agents/chaos/agents/widow.md",
+    "black-widow": ".agents/chaos/agents/widow.md",
     "punisher": ".agents/chaos/agents/punisher.md",
     "hulk": ".agents/chaos/agents/hulk.md",
     "spiderman": ".agents/research/agents/spiderman.md",
+    "spider-man": ".agents/research/agents/spiderman.md",
     "strange": ".agents/research/agents/strange.md",
+    "doctor-strange": ".agents/research/agents/strange.md",
     "cap": ".agents/product/agents/cap.md",
+    "captain-america": ".agents/product/agents/cap.md",
     "shuri": ".agents/design/agents/shuri.md",
     "wanda": ".agents/design/agents/wanda.md",
+    "scarlet-witch": ".agents/design/agents/wanda.md",
     "vision": ".agents/archive/agents/vision.md",
     "xavier": ".agents/archive/agents/xavier.md",
+    "professor-x": ".agents/archive/agents/xavier.md",
     "wong": ".agents/archive/agents/wong.md",
     "daredevil": ".agents/assurance/agents/daredevil.md",
     "hawkeye": ".agents/assurance/agents/hawkeye.md",
     "panther": ".agents/assurance/agents/panther.md",
+    "black-panther": ".agents/assurance/agents/panther.md",
 }
 
 
@@ -129,8 +138,14 @@ def enforce_write_globs(
     repo_root: str, base_ref: str, write_globs: list[str]
 ) -> tuple[bool, list[str]]:
     diff = safe_git_cmd(repo_root, "diff", "--name-only", f"{base_ref}..HEAD")
-    changed = [ln.strip() for ln in diff.stdout.splitlines() if ln.strip()]
-    violations = [f for f in changed if not any(fnmatch(f, g) for g in write_globs)]
+    porcelain = safe_git_cmd(repo_root, "status", "--porcelain")
+    changed = {ln.strip() for ln in diff.stdout.splitlines() if ln.strip()}
+    for ln in porcelain.stdout.splitlines():
+        if len(ln) > 3:
+            changed.add(ln[3:].strip().split(" -> ")[-1])
+    violations = [
+        f for f in sorted(changed) if not any(fnmatch(f, g) for g in write_globs)
+    ]
     return len(violations) == 0, violations
 
 

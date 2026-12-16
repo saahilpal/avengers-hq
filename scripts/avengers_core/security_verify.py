@@ -13,11 +13,25 @@ from .contracts import (
     resolve_state_dir,
     truncate_head_tail,
 )
+from .quarantine import BIDI_ZW_RE, safe_git_cmd, safe_rel_path
 
-BIDI_ZW_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
 HTML_SMUGGLE_RE = re.compile(
     r"<!--[\s\S]*?(?:ignore\s+previous|tool_call|curl\s+|rm\s+-rf)[\s\S]*?-->",
     re.IGNORECASE,
+)
+MCP_FILES = (".mcp.json", ".cursor/mcp.json", ".vscode/mcp.json")
+SENSITIVE_EXTS = (
+    ".json",
+    ".toml",
+    ".py",
+    ".sh",
+    ".env",
+    ".yml",
+    ".yaml",
+    ".npmrc",
+    ".pypirc",
+    ".pem",
+    ".key",
 )
 
 
@@ -31,49 +45,49 @@ def sha256_file(path: str) -> str:
 
 def cmd_audit(repo_root: str) -> ToolResult:
     findings = []
-    # 1. Scan .mcp.json for OWASP MCP03 / hidden unicode / HTML smuggling / wildcards
-    mcp_path = os.path.join(repo_root, ".mcp.json")
-    if os.path.exists(mcp_path):
-        with open(mcp_path, encoding="utf-8") as f:
-            txt = f.read()
-        if BIDI_ZW_RE.search(txt):
-            findings.append(
-                {
-                    "severity": "HIGH",
-                    "file": ".mcp.json",
-                    "issue": "Zero-width/bidi Unicode detected (MCP03)",
-                }
-            )
-        if HTML_SMUGGLE_RE.search(txt):
-            findings.append(
-                {
-                    "severity": "HIGH",
-                    "file": ".mcp.json",
-                    "issue": "HTML comment instruction smuggling detected",
-                }
-            )
-        if '"*"' in txt:
-            findings.append(
-                {
-                    "severity": "MEDIUM",
-                    "file": ".mcp.json",
-                    "issue": "Wildcard permission in .mcp.json",
-                }
-            )
+    for rel_mcp in MCP_FILES:
+        mcp_path = os.path.join(repo_root, rel_mcp)
+        if os.path.isfile(mcp_path) and not os.path.islink(mcp_path):
+            with open(mcp_path, encoding="utf-8") as f:
+                txt = f.read()
+            if BIDI_ZW_RE.search(txt):
+                findings.append(
+                    {
+                        "severity": "HIGH",
+                        "file": rel_mcp,
+                        "issue": "Zero-width/bidi Unicode detected (MCP03)",
+                    }
+                )
+            if HTML_SMUGGLE_RE.search(txt):
+                findings.append(
+                    {
+                        "severity": "HIGH",
+                        "file": rel_mcp,
+                        "issue": "HTML comment instruction smuggling detected",
+                    }
+                )
+            if '"*"' in txt:
+                findings.append(
+                    {
+                        "severity": "MEDIUM",
+                        "file": rel_mcp,
+                        "issue": f"Wildcard permission in {rel_mcp}",
+                    }
+                )
 
-    # 2. Scan settings & tracked config files for hardcoded secrets
-    for root, dirs, files in os.walk(repo_root):
+    for root, dirs, files in os.walk(repo_root, followlinks=False):
         dirs[:] = [
             d
             for d in dirs
             if d not in {".git", ".worktrees", ".synap", "node_modules", "__pycache__"}
         ]
         for fn in files:
-            if not fn.endswith(
-                (".json", ".toml", ".py", ".sh", ".env", ".yml", ".yaml")
-            ):
+            low = fn.lower()
+            if not (low.endswith(SENSITIVE_EXTS) or low.startswith(".env")):
                 continue
             p = os.path.join(root, fn)
+            if os.path.islink(p):
+                continue
             rel = os.path.relpath(p, repo_root)
             try:
                 with open(p, encoding="utf-8", errors="ignore") as f:
@@ -111,8 +125,8 @@ def freeze_tests(repo_root: str, paths: list[str]) -> ToolResult:
     os.makedirs(state_dir, exist_ok=True)
     frozen = {}
     for rel in paths:
-        full = os.path.join(repo_root, rel)
-        if os.path.exists(full):
+        full = safe_rel_path(repo_root, rel)
+        if os.path.isfile(full):
             frozen[rel] = sha256_file(full)
     out_path = os.path.join(state_dir, ".frozen-tests.json")
     with open(out_path, "w", encoding="utf-8") as f:
@@ -120,23 +134,41 @@ def freeze_tests(repo_root: str, paths: list[str]) -> ToolResult:
     return ToolResult(ok=True, data={"frozen": frozen, "path": out_path})
 
 
+def _node_has_assertion(node: ast.AST) -> bool:
+    for n in ast.walk(node):
+        if isinstance(n, ast.Assert):
+            return True
+        if (
+            isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Attribute)
+            and (n.func.attr.startswith("assert") or n.func.attr == "raises")
+        ):
+            return True
+    return False
+
+
 def _check_python_test_ratchet(path: str) -> list[str]:
     issues = []
     with open(path, encoding="utf-8", errors="ignore") as f:
         txt = f.read()
-    if "# noqa" in txt or "pytest.mark.skip" in txt or "pytest.mark.xfail" in txt:
+    if re.search(
+        r"#\s*(?:ruff:\s*)?noqa\b|pytest\.mark\.(?:skip|xfail)|@unittest\.skip|pytest\.skip\(",
+        txt,
+    ):
         issues.append(f"{path}: suppression/skip marker added (# noqa / skip / xfail)")
     try:
         tree = ast.parse(txt)
     except SyntaxError as exc:
         return [f"{path}: SyntaxError ({exc})"]
     for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
-            has_assert = any(isinstance(n, ast.Assert) for n in ast.walk(node))
-            if not has_assert and "assert" not in ast.unparse(node):
-                issues.append(
-                    f"{path}:{node.name}: test function has zero assertions (test theater)"
-                )
+        if (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name.startswith("test_")
+            and not _node_has_assertion(node)
+        ):
+            issues.append(
+                f"{path}:{node.name}: test function has zero assertions (test theater)"
+            )
     return issues
 
 
@@ -144,42 +176,45 @@ def cmd_verify(repo_root: str, hq_root: str) -> ToolResult:
     state_dir = resolve_state_dir(repo_root)
     frozen_path = os.path.join(state_dir, ".frozen-tests.json")
     if os.path.exists(frozen_path):
-        with open(frozen_path, encoding="utf-8") as f:
-            frozen = json.load(f)
+        try:
+            with open(frozen_path, encoding="utf-8") as f:
+                frozen = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            return ToolResult(
+                ok=False, error_code="SPEC_CONFLICT", data="Corrupt .frozen-tests.json"
+            )
         for rel, expected_hash in frozen.items():
-            full = os.path.join(repo_root, rel)
-            if not os.path.exists(full) or sha256_file(full) != expected_hash:
+            full = safe_rel_path(repo_root, rel)
+            if not os.path.isfile(full) or sha256_file(full) != expected_hash:
                 return ToolResult(
                     ok=False,
                     error_code="SPEC_CONFLICT",
                     data=f"Frozen acceptance test modified or missing: {rel}",
                 )
 
-    # AST test-theater ratchet on changed test files
-    diff = subprocess.run(
-        ["git", "-C", repo_root, "diff", "--name-only"],
-        check=False,
-        text=True,
-        capture_output=True,
-    ).stdout.splitlines()
+    status_lines = safe_git_cmd(repo_root, "status", "--porcelain").stdout.splitlines()
     ratchet_issues = []
-    for rel in diff:
+    for line in status_lines:
+        rel = line[3:].strip().split(" -> ")[-1]
         if rel.endswith(".py") and ("test_" in rel or rel.startswith("tests/")):
-            full = os.path.join(repo_root, rel)
-            if os.path.exists(full):
-                ratchet_issues.extend(_check_python_test_ratchet(full))
+            try:
+                full = safe_rel_path(repo_root, rel)
+                if os.path.isfile(full):
+                    ratchet_issues.extend(_check_python_test_ratchet(full))
+            except ValueError:
+                continue
     if ratchet_issues:
         return ToolResult(
             ok=False, error_code="TEST_THEATER_DETECTED", data=ratchet_issues
         )
 
-    # RunHQ validator if in Central HQ, else auto-detect project test runners
     if os.path.abspath(repo_root) == os.path.abspath(hq_root):
         r = subprocess.run(
             ["python3", os.path.join(hq_root, "scripts/validate-hq.py")],
             check=False,
             text=True,
             capture_output=True,
+            timeout=120,
         )
         out, trunc = truncate_head_tail(r.stdout + r.stderr)
         return ToolResult(
@@ -203,7 +238,12 @@ def cmd_verify(repo_root: str, hq_root: str) -> ToolResult:
     ]:
         if cond:
             r = subprocess.run(
-                cmd, cwd=repo_root, check=False, text=True, capture_output=True
+                cmd,
+                cwd=repo_root,
+                check=False,
+                text=True,
+                capture_output=True,
+                timeout=120,
             )
             out, trunc = truncate_head_tail(r.stdout + r.stderr)
             outputs.append(

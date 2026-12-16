@@ -102,9 +102,13 @@ def board_op(
             tid, owner, tier, obj, crit = [a.replace("|", "/") for a in args[:5]]
             deps = args[5].replace("|", "/") if len(args) > 5 else "-"
             # Ensure header has DependsOn if new board
-            if lines and "DependsOn" not in lines[2]:
-                lines[2] = lines[2].rstrip() + " DependsOn |"
-                lines[3] = lines[3].rstrip() + " :--- |"
+            hdr_idx = next(
+                (i for i, ln in enumerate(lines) if ln.startswith("| TaskID")), None
+            )
+            if hdr_idx is not None and "DependsOn" not in lines[hdr_idx]:
+                lines[hdr_idx] = lines[hdr_idx].rstrip() + " DependsOn |"
+                if hdr_idx + 1 < len(lines):
+                    lines[hdr_idx + 1] = lines[hdr_idx + 1].rstrip() + " :--- |"
             row = f"| `{tid}` | {owner} | {tier} | Cloud | {obj} | Plan -> Do -> Check | 15 | Acceptance criteria verified | P1 | `in_progress` | `{owner.lower().replace(' ', '-')}` | {crit} | pending | {deps} |"
             lines.append(row)
             new_txt = "\n".join(lines) + "\n"
@@ -147,6 +151,8 @@ def board_op(
 
 
 def inbox_op(repo_root: str, sub: str, hero: str, message: str = "") -> ToolResult:
+    if not hero or "/" in hero or "\\" in hero or ".." in hero:
+        return ToolResult(ok=False, error_code="INVALID_HERO", data=hero)
     state_dir = resolve_state_dir(repo_root)
     base = os.path.join(state_dir, "inbox", hero)
     for d in ("tmp", "new", "cur"):
@@ -168,6 +174,8 @@ def inbox_op(repo_root: str, sub: str, hero: str, message: str = "") -> ToolResu
         return ToolResult(ok=True, data={"hero": hero, "new": files})
 
     if sub == "ack":
+        if not message or "/" in message or "\\" in message or ".." in message:
+            return ToolResult(ok=False, error_code="INVALID_MSG_ID", data=message)
         src = os.path.join(base, "new", message)
         dst = os.path.join(base, "cur", message)
         if not os.path.exists(src):

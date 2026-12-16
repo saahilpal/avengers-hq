@@ -5,6 +5,7 @@ import hashlib
 import os
 import sqlite3
 import subprocess
+from contextlib import closing
 from datetime import UTC, datetime
 
 from .contracts import ToolResult, resolve_state_dir
@@ -29,19 +30,34 @@ def _connect(repo_root: str) -> sqlite3.Connection:
             corrections INTEGER NOT NULL DEFAULT 0,
             anchor_commit TEXT,
             ast_hash TEXT,
+            target_file TEXT DEFAULT '',
             valid_from TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'active',
             promote_to_hook INTEGER NOT NULL DEFAULT 0
         )
         """
     )
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(memories)").fetchall()}
+    if "target_file" not in cols:
+        conn.execute("ALTER TABLE memories ADD COLUMN target_file TEXT DEFAULT ''")
     conn.commit()
     return conn
 
 
 def _head_commit(repo_root: str) -> str:
     return subprocess.run(
-        ["git", "-C", repo_root, "rev-parse", "--short", "HEAD"],
+        [
+            "git",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-C",
+            repo_root,
+            "rev-parse",
+            "--short",
+            "HEAD",
+        ],
         check=False,
         text=True,
         capture_output=True,
@@ -49,7 +65,7 @@ def _head_commit(repo_root: str) -> str:
 
 
 def _ast_hash(path: str) -> str:
-    if not os.path.exists(path):
+    if not path or not os.path.exists(path):
         return ""
     with open(path, encoding="utf-8", errors="ignore") as f:
         txt = f.read()
@@ -69,7 +85,7 @@ def compile_markdown(repo_root: str, hero: str) -> str:
     )
     os.makedirs(mem_dir, exist_ok=True)
     mem_file = os.path.join(mem_dir, f"{hero}.md")
-    with _connect(repo_root) as conn:
+    with closing(_connect(repo_root)) as conn:
         rows = conn.execute(
             "SELECT layer, content, score, valid_from, promote_to_hook FROM memories WHERE hero=? AND status='active' ORDER BY score DESC, id DESC LIMIT 120",
             (hero,),
@@ -112,19 +128,20 @@ def memory_op(
     commit = _head_commit(repo_root)
     ahash = _ast_hash(os.path.join(repo_root, target_file)) if target_file else ""
 
-    with _connect(repo_root) as conn:
-        if sub == "add":
+    if sub == "add":
+        with closing(_connect(repo_root)) as conn:
             conn.execute(
-                "INSERT INTO memories (hero, layer, content, score, corrections, anchor_commit, ast_hash, valid_from) VALUES (?, ?, ?, 0.8, 0, ?, ?, ?)",
-                (hero, layer, content, commit, ahash, now),
+                "INSERT INTO memories (hero, layer, content, score, corrections, anchor_commit, ast_hash, target_file, valid_from) VALUES (?, ?, ?, 0.8, 0, ?, ?, ?, ?)",
+                (hero, layer, content, commit, ahash, target_file, now),
             )
             conn.commit()
-            path = compile_markdown(repo_root, hero)
-            return ToolResult(
-                ok=True, data={"hero": hero, "compiled": path, "anchor_commit": commit}
-            )
+        path = compile_markdown(repo_root, hero)
+        return ToolResult(
+            ok=True, data={"hero": hero, "compiled": path, "anchor_commit": commit}
+        )
 
-        if sub == "correct":
+    if sub == "correct":
+        with closing(_connect(repo_root)) as conn:
             row = conn.execute(
                 "SELECT id, score, corrections FROM memories WHERE hero=? AND content=? AND status='active'",
                 (hero, content),
@@ -141,39 +158,62 @@ def memory_op(
             else:
                 new_score, new_corr, promote = 0.6, 1, 0
                 conn.execute(
-                    "INSERT INTO memories (hero, layer, content, score, corrections, anchor_commit, ast_hash, valid_from, promote_to_hook) VALUES (?, 'Procedural', ?, ?, ?, ?, ?, ?, ?)",
-                    (hero, content, new_score, new_corr, commit, ahash, now, promote),
+                    "INSERT INTO memories (hero, layer, content, score, corrections, anchor_commit, ast_hash, target_file, valid_from, promote_to_hook) VALUES (?, 'Procedural', ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        hero,
+                        content,
+                        new_score,
+                        new_corr,
+                        commit,
+                        ahash,
+                        target_file,
+                        now,
+                        promote,
+                    ),
                 )
             conn.commit()
-            compile_markdown(repo_root, hero)
-            return ToolResult(
-                ok=True,
-                data={
-                    "hero": hero,
-                    "score": new_score,
-                    "corrections": new_corr,
-                    "promote_to_hook": bool(promote),
-                },
-            )
+        compile_markdown(repo_root, hero)
+        return ToolResult(
+            ok=True,
+            data={
+                "hero": hero,
+                "score": new_score,
+                "corrections": new_corr,
+                "promote_to_hook": bool(promote),
+            },
+        )
 
-        if sub == "prune":
-            stale_count = 0
+    if sub == "prune":
+        stale_count = 0
+        with closing(_connect(repo_root)) as conn:
             if target_file:
                 cur_hash = _ast_hash(os.path.join(repo_root, target_file))
                 cur = conn.execute(
-                    "UPDATE memories SET status='stale' WHERE hero=? AND ast_hash!='' AND ast_hash!=? AND status='active'",
-                    (hero, cur_hash),
+                    "UPDATE memories SET status='stale' WHERE hero=? AND target_file=? AND ast_hash!='' AND ast_hash!=? AND status='active'",
+                    (hero, target_file, cur_hash),
                 )
                 stale_count = cur.rowcount
+            else:
+                rows = conn.execute(
+                    "SELECT id, target_file, ast_hash FROM memories WHERE hero=? AND target_file!='' AND status='active'",
+                    (hero,),
+                ).fetchall()
+                for mid, tf, old_h in rows:
+                    if old_h and _ast_hash(os.path.join(repo_root, tf)) != old_h:
+                        conn.execute(
+                            "UPDATE memories SET status='stale' WHERE id=?", (mid,)
+                        )
+                        stale_count += 1
             conn.commit()
-            compile_markdown(repo_root, hero)
-            return ToolResult(ok=True, data={"hero": hero, "pruned_stale": stale_count})
+        compile_markdown(repo_root, hero)
+        return ToolResult(ok=True, data={"hero": hero, "pruned_stale": stale_count})
 
-        if sub == "list":
+    if sub == "list":
+        with closing(_connect(repo_root)) as conn:
             rows = conn.execute(
                 "SELECT id, layer, content, score, corrections, status, promote_to_hook FROM memories WHERE hero=?",
                 (hero,),
             ).fetchall()
-            return ToolResult(ok=True, data={"hero": hero, "entries": rows})
+        return ToolResult(ok=True, data={"hero": hero, "entries": rows})
 
     return ToolResult(ok=False, error_code="UNKNOWN_SUBCMD", data=sub)

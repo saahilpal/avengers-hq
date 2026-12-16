@@ -103,7 +103,10 @@ def spawn_worker(
     _copy_worktreeinclude(repo_root, wt_dir)
 
     leases = _load_leases(repo_root)
-    port = 8100 + len(leases["workers"])
+    used_ports = {w.get("port", 0) for w in leases["workers"].values()}
+    port = 8100
+    while port in used_ports:
+        port += 1
     env = os.environ.copy()
     env["PORT"] = str(port)
 
@@ -243,11 +246,14 @@ def reap_workers(repo_root: str) -> ToolResult:
             try:
                 os.kill(pid, 0)
                 alive = True
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):
                 alive = False
         if not alive and info.get("status") in {"running", "failed"}:
             info["retries"] = info.get("retries", 0) + 1
             if info["retries"] > 2:
+                wt_dir = info.get("worktree")
+                if wt_dir and os.path.isdir(wt_dir):
+                    shutil.rmtree(wt_dir, ignore_errors=True)
                 leases["dead_letter"][tid] = info
                 del leases["workers"][tid]
                 reaped.append({"task_id": tid, "action": "dead_letter"})

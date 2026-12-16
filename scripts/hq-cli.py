@@ -28,6 +28,13 @@ from avengers_core.swarm import (
 
 CLAUDE_HEROES = [
     (
+        "nick-fury",
+        "Nick Fury (Leadership): CEO, Chief Strategist, and sole human interface orchestrating the Avengers.",
+        "Read, Grep, Glob, Bash",
+        "sonnet",
+        ".agents/leadership/agents/fury.md",
+    ),
+    (
         "iron-man",
         "Iron Man (Forge): Chief Architect for system design, context pipelines, synap AST mapping, and Jarvis-Lite routing.",
         "Read, Grep, Glob, Bash",
@@ -117,6 +124,34 @@ CLAUDE_HEROES = [
         "Read, Grep, Glob",
         "sonnet",
         ".agents/design/agents/wanda.md",
+    ),
+    (
+        "hulk",
+        "Hulk (Chaos): Human-only emergency specialist and Red-Green Smash TDD enforcer.",
+        "Read, Edit, Write, Grep, Glob, Bash",
+        "sonnet",
+        ".agents/chaos/agents/hulk.md",
+    ),
+    (
+        "vision",
+        "Vision (Archive): Audit, decision log, scorecard, and Mind Stone verification specialist.",
+        "Read, Grep, Glob",
+        "sonnet",
+        ".agents/archive/agents/vision.md",
+    ),
+    (
+        "professor-x",
+        "Professor X (Archive): CoALA 3-layer memory curator and knowledge hygiene lead.",
+        "Read, Grep, Glob",
+        "sonnet",
+        ".agents/archive/agents/xavier.md",
+    ),
+    (
+        "wong",
+        "Wong (Archive): Meeting room serializer, changelog, and operational runbook keeper.",
+        "Read, Grep, Glob",
+        "haiku",
+        ".agents/archive/agents/wong.md",
     ),
 ]
 
@@ -256,18 +291,22 @@ def main() -> int:
         msg = " ".join(rest[2:]) if len(rest) > 2 else ""
         return _print_res(inbox_op(repo_root, sub, hero, msg))
     if cmd == "spawn":
-        if len(rest) < 2:
+        if "--help" in rest or "-h" in rest or len(rest) < 2:
             print(
                 "Usage: avengers spawn <task_id> <cmd_str|--harness <name> <prompt>> [timeout_s]",
                 file=sys.stderr,
             )
-            return 1
+            return 0 if ("--help" in rest or "-h" in rest) else 1
         if rest[0] == "--harness" and len(rest) >= 4:
             harness, task_id, prompt = rest[1], rest[2], rest[3]
             return _print_res(
                 spawn_worker(repo_root, task_id, build_harness_cmd(harness, prompt))
             )
-        timeout_s = int(rest[2]) if len(rest) > 2 else 120
+        try:
+            timeout_s = int(rest[2]) if len(rest) > 2 else 120
+        except ValueError:
+            print("Error: timeout_s must be an integer.", file=sys.stderr)
+            return 1
         return _print_res(
             spawn_worker(repo_root, rest[0], rest[1], timeout_s=timeout_s)
         )
