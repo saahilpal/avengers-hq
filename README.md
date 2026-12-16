@@ -48,44 +48,39 @@ avengers detach     # Remove symlinks and adapters without touching your code
 
 ## Meet the Avengers
 
-Every member has a clear job, a 5-person researched operating persona, and strict rules—no overlapping work, no silent guessing, and no wasted tokens.
+Every member has one clear job, a 5-person researched playbook, and zero overlap.
 
-### Leadership
-- **Nick Fury** (`fury.md`) — *Director & CEO.* Runs strategy, assigns tasks, enforces budgets, spawns specialists, and is the only agent who talks directly to you (5-line max updates).
+| Unit | Avenger | Role | How They Work |
+| :--- | :--- | :--- | :--- |
+| **Leadership** | **Nick Fury** | CEO & Director | Takes your short goal, hunts edge cases first, sets the plan and budget, and is the only one who talks to you (5 lines max). |
+| **Research** | **Spider-Man** | Tech & Trend Scout | Scans GitHub, web docs, X, Reddit, LinkedIn, and Instagram for useful tools and new patterns. |
+| **Research** | **Doctor Strange** | Fact-Checker | Rejects hype—verifies every claim against primary docs, source code, and real benchmarks, or marks it `unknown`. |
+| **Product** | **Captain America** | Product Lead | Turns your idea into a clear spec and locks acceptance criteria on `.team/board.md` before coding starts. |
+| **Design** | **Shuri** | UX Architect | Maps user flows, interaction states, and edge cases so nothing feels clunky. |
+| **Design** | **Scarlet Witch** | Design & A11y | Keeps spacing, typography, visual consistency, and accessibility sharp. |
+| **Forge** | **Iron Man** | Chief Architect | Designs simple systems, context pipelines, AST repo maps (`synap`), and `Jarvis-Lite` local LLM routing. |
+| **Forge** | **Thor** | Lead Builder | Ships clean code, writes tests first, tunes performance, and prepares releases. |
+| **Chaos** | **Loki** | Edge-Case Breaker | Tries to break assumptions, find race conditions, and trigger weird failure modes before users do. |
+| **Chaos** | **Black Widow** | Security & Privacy | Guards auth boundaries, secrets, permissions, and untrusted-input quarantine. |
+| **Chaos** | **Punisher** | Red-Team Gap Hunter | Uses the `Claude-Red` taxonomy to audit scripts, CI/CD, APIs, and workflows for real holes. |
+| **Chaos** | **Hulk** | Emergency Specialist | Stays off-duty until **you** call `Hulk` by name for an all-out emergency teardown. |
+| **Archive** | **Vision** | Audit & Scorecards | Logs key decisions, tracks team scorecards, and records PIPs in `.team/performance.md`. |
+| **Archive** | **Professor X** | Memory Curator | Keeps repo-scoped 3-layer memory (`.agents/memory/`) clean and retires stale facts. |
+| **Archive** | **Wong** | Runbook Keeper | Organizes `.team/meeting.md`, changelogs, and operational runbooks. |
+| **Assurance** | **Daredevil** | Truth Veto | Checks every fact, file path, and citation against raw files—blocks unverified claims. |
+| **Assurance** | **Hawkeye** | Eval & Test Veto | Checks test coverage and `pass@k` / `pass^k` reliability—blocks flaky work. |
+| **Assurance** | **Black Panther** | Security & Release Veto | Checks permissions, untrusted-input safety, and release risk—blocks unsafe ships. |
+| **Intern Pool** | **Jarvis-Lite** | Local LLM Interns | Runs routine summaries, log filtering, and boilerplate on local models (`ollama`/`vLLM`) to save cloud tokens. |
+| **Specialists** | **Avengers-Reserve** | On-Demand Experts | Spawned per project by Nick Fury (doctor, quant, lawyer, etc.) and retired when the project ends. |
 
-### Research
-- **Spider-Man** (`spiderman.md`) — *Tech & Trend Scout.* Tracks open-source releases, agent workflows, and builder signals across the web, X, Reddit, LinkedIn, and Instagram.
-- **Doctor Strange** (`strange.md`) — *Evidence Auditor.* Cuts through social hype—traces every claim back to primary docs, source code, and real benchmarks.
+### How a Mission Runs (In Action)
 
-### Product & Design
-- **Captain America** (`cap.md`) — *Product Lead.* Frames user problems, writes crisp specs, and locks acceptance criteria before anyone writes code.
-- **Shuri** (`shuri.md`) — *UX Architect.* Maps user journeys, interaction flows, and usability edge cases.
-- **Scarlet Witch** (`wanda.md`) — *Design Systems & Accessibility.* Ensures visual consistency, clean UI polish, and accessible interfaces.
-
-### Forge (Engineering)
-- **Iron Man** (`stark.md`) — *Chief Systems & AI Architect.* Designs system architecture, context pipelines, AST repo mapping (`synap`), and `Jarvis-Lite` local-LLM routing.
-- **Thor** (`thor.md`) — *Lead Builder & Release Engineer.* Writes production code, tests, performance tuning, and handles release prep.
-
-### Chaos (Red Team & Resilience)
-- **Loki** (`loki.md`) — *Adversarial Breaker.* Hunts edge cases, race conditions, and hidden assumptions before users hit them.
-- **Black Widow** (`widow.md`) — *Security & Threat Modeller.* Protects auth boundaries, secrets, privacy, and untrusted-input quarantine.
-- **Punisher** (`punisher.md`) — *Authorized Red-Team & Gap Hunter.* Built on the `SnailSploit/Claude-Red` taxonomy to audit scripts, CI/CD, APIs, and workflows for real gaps.
-- **Hulk** (`hulk.md`) — *Emergency Heavy Hitter.* Stays asleep until **you** explicitly call `Hulk` by name for an all-out emergency audit.
-
-### Archive (Memory & Records)
-- **Vision** (`vision.md`) — *Audit & Performance Keeper.* Maintains decision logs, scorecards, and PIP records.
-- **Professor X** (`xavier.md`) — *Memory & Knowledge Curator.* Keeps repo-scoped 3-layer CoALA memory sharp and prunes outdated facts.
-- **Wong** (`wong.md`) — *Librarian & Runbook Keeper.* Organizes meeting notes, changelogs, and operational runbooks.
-
-### Independent Assurance (Release Veto)
-Checkers never share the builder's loop and can block any release until fixed or explicitly approved by you:
-- **Daredevil** (`daredevil.md`) — *Truth & Citation Checker.* Verifies facts, file paths, and primary sources.
-- **Hawkeye** (`hawkeye.md`) — *Evals & Precision Checker.* Enforces test coverage and `pass@k` / `pass^k` reliability bars.
-- **Black Panther** (`panther.md`) — *Security & Release Gatekeeper.* Audits permissions, untrusted-input safety, and release risk.
-
-### Local Interns & Dynamic Specialists
-- **Jarvis-Lite** (`interns/`) — *Local LLM Intern Pool.* Offloads log filtering, summaries, and boilerplate to local models (`ollama`, `llama.cpp`, `vLLM`) to cut cloud API costs.
-- **Avengers-Reserve** (`specialists/`) — *On-Demand Domain Experts.* Spawned per project by Nick Fury (doctor for healthcare, quant for finance, counsel for legal) and retired when done.
+1. **You drop a short message:** *"Add Stripe billing."*
+2. **Nick Fury + Loki + Captain America** map out the edge cases (webhooks, retries, idempotency, refunds) and lock the acceptance bar on `.team/board.md`.
+3. **Jarvis-Lite** (`low` mode) handles boilerplate and doc summaries locally; **Iron Man + Thor** (`medium`/`high`) design and build the code with tests.
+4. **Black Widow + Punisher** probe for security and webhook/auth gaps.
+5. **Daredevil, Hawkeye, and Black Panther** verify raw test output and code independently—if anything fails, the release is blocked until fixed.
+6. **Nick Fury** gives you a 3–5 line summary and everyone goes `off-duty`.
 
 ---
 
