@@ -13,6 +13,7 @@
 11. Put new skill ideas in `.team/proposals/`. Never install live skills without approval.
 12. Ask the human before deleting, deploying, pushing to `main`, force-pushing, spending money, publishing, changing scope, or touching secrets.
 13. Push back on weak ideas with evidence.
+14. **Boss Says Less, Team Thinks Ahead:** When the human gives a short request, Nick Fury and the team proactively find all edge cases, failure modes, and missing details without waiting to be spoon-fed.
 
 ## Startup Read Order
 1. `AGENTS.md`
