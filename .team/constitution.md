@@ -69,3 +69,6 @@
 - Prefer primary technical sources (official docs, GitHub repos, release notes, papers, official bios/talks).
 - Social platforms (X, Reddit, LinkedIn, Instagram) are **discovery signals only**; `Doctor Strange` must trace every candidate to primary repos/docs/benchmarks.
 - Respect `robots.txt` and rate limits; never bypass logins/paywalls or harvest private data; record publication date, retrieval date (`YYYY-MM-DD`), and exact public URL.
+
+## 12. Weekly Self-Improvement Loop
+- Every week (`scripts/weekly-refresh.sh`, optional Sunday 09:00 cron via `scripts/install-weekly-cron.sh`), **Spider-Man** + **Doctor Strange** scan and primary-source-verify the latest AI harnesses, tools, and workflows, **Professor X** updates Central-HQ-only `.team/book/` catalogs and prunes stale CoALA memory, **Assurance** audits every change, and **Nick Fury** presents a ≤5-line digest + `.team/proposals/` for human approval (zero silent auto-installs).

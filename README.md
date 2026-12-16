@@ -108,8 +108,10 @@ marvels detach  # Cleanly remove symlinks and adapters without touching project 
 
 ---
 
-## Self-Check & Validation
+## Self-Check & Weekly Self-Improvement
 
 ```bash
-python3 scripts/validate-hq.py
+python3 scripts/validate-hq.py          # Verify all 18 agents, core files, and AGENTS.md
+./scripts/weekly-refresh.sh             # Stage weekly research, memory hygiene & Assurance audit
+./scripts/install-weekly-cron.sh        # Optional: schedule automatic Sunday 09:00 weekly refresh
 ```
