@@ -5,10 +5,11 @@ import os
 import subprocess
 import sys
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from fnmatch import fnmatch
 
 from .board_cas import deliver_pending_mail, send_typed_message
-from .contracts import ToolResult, resolve_state_dir, validate_assignment
+from .contracts import HERO_REGISTRY, ToolResult, resolve_state_dir, validate_assignment
 from .events import (
     append_event,
     reconstruct_mission_state,
@@ -22,35 +23,7 @@ from .review_gate import run_independent_review
 from .skills_mgr import _discover_hq_skills, get_skill_index, search_skills
 from .swarm import merge_worker, spawn_worker
 
-HERO_PATHS = {
-    "fury": ".agents/leadership/agents/fury.md",
-    "nick-fury": ".agents/leadership/agents/fury.md",
-    "stark": ".agents/forge/agents/stark.md",
-    "iron-man": ".agents/forge/agents/stark.md",
-    "thor": ".agents/forge/agents/thor.md",
-    "loki": ".agents/chaos/agents/loki.md",
-    "widow": ".agents/chaos/agents/widow.md",
-    "black-widow": ".agents/chaos/agents/widow.md",
-    "punisher": ".agents/chaos/agents/punisher.md",
-    "hulk": ".agents/chaos/agents/hulk.md",
-    "spiderman": ".agents/research/agents/spiderman.md",
-    "spider-man": ".agents/research/agents/spiderman.md",
-    "strange": ".agents/research/agents/strange.md",
-    "doctor-strange": ".agents/research/agents/strange.md",
-    "cap": ".agents/product/agents/cap.md",
-    "captain-america": ".agents/product/agents/cap.md",
-    "shuri": ".agents/design/agents/shuri.md",
-    "wanda": ".agents/design/agents/wanda.md",
-    "scarlet-witch": ".agents/design/agents/wanda.md",
-    "vision": ".agents/archive/agents/vision.md",
-    "xavier": ".agents/archive/agents/xavier.md",
-    "professor-x": ".agents/archive/agents/xavier.md",
-    "wong": ".agents/archive/agents/wong.md",
-    "daredevil": ".agents/assurance/agents/daredevil.md",
-    "hawkeye": ".agents/assurance/agents/hawkeye.md",
-    "panther": ".agents/assurance/agents/panther.md",
-    "black-panther": ".agents/assurance/agents/panther.md",
-}
+HERO_PATHS = {slug: info["path"] for slug, info in HERO_REGISTRY.items()}
 
 
 def _jarvis_assist(hq_root: str, prompt: str) -> tuple[bool, str]:
@@ -58,6 +31,8 @@ def _jarvis_assist(hq_root: str, prompt: str) -> tuple[bool, str]:
         [
             sys.executable,
             os.path.join(hq_root, "scripts/jarvis-lite.py"),
+            "--model",
+            "qwen2.5:3b",
             prompt[:4000],
         ],
         check=False,
@@ -87,7 +62,17 @@ def classify_mission_size(prompt: str, tier: str = "auto") -> str:
         return "large"
     if any(
         k in low
-        for k in ("research", "design", "sqlite", "wal", "pooling", "architecture")
+        for k in (
+            "research",
+            "design",
+            "sqlite",
+            "wal",
+            "pooling",
+            "architecture",
+            "ui",
+            "form",
+            "a11y",
+        )
     ):
         return "medium"
     return "tiny"
@@ -136,6 +121,34 @@ def compile_context_capsule(
     return cap_path
 
 
+def _make_node(
+    nid: str,
+    hero: str,
+    goal: str,
+    why: str,
+    context: str,
+    skills: list[str],
+    depends_on: list[str],
+    cmd: str = "python3 -c 'print(\"node_done\")'",
+) -> dict:
+    return {
+        "id": nid,
+        "hero": hero,
+        "goal": goal,
+        "why": why,
+        "context": context,
+        "owned_files": ["*"],
+        "tools": ["git", "python3", "verify"],
+        "skills": skills,
+        "limits": {"max_steps": 12, "timeout_s": 120},
+        "done_check": "avengers verify",
+        "report_to": "fury",
+        "cmd": cmd,
+        "depends_on": depends_on,
+        "status": "pending",
+    }
+
+
 def plan_mission_dag(
     repo_root: str,
     hq_root: str,
@@ -150,60 +163,83 @@ def plan_mission_dag(
         "tdd-synap-build",
         "python-craft",
     ]
+    low = prompt.lower()
+    is_ui = any(
+        k in low for k in ("ui", "frontend", "react", "form", "a11y", "design", "css")
+    )
 
     if size == "tiny":
         nodes = [
-            {
-                "id": "n1",
-                "hero": "thor",
-                "goal": prompt,
-                "why": "Complete requested change with verification",
-                "context": "Single-Hero tiny mission",
-                "owned_files": ["*"],
-                "tools": ["git", "python3", "verify"],
-                "skills": picked_skills,
-                "limits": {"max_steps": 8, "timeout_s": 120},
-                "done_check": "avengers verify",
-                "report_to": "fury",
-                "cmd": "python3 -c 'print(\"node_done\")'",
-                "depends_on": [],
-                "status": "pending",
-            }
+            _make_node(
+                "n1",
+                "thor",
+                prompt,
+                "Complete tiny task with verification",
+                "Single-Hero tiny mission",
+                picked_skills,
+                [],
+            )
+        ]
+    elif size == "medium":
+        lead = "shuri" if is_ui else "stark"
+        nodes = [
+            _make_node(
+                "n1",
+                lead,
+                f"Design scope & edge cases for: {prompt}",
+                "Prevent rework",
+                "Design plan",
+                picked_skills,
+                [],
+            ),
+            _make_node(
+                "n2",
+                "thor",
+                f"Implement & test: {prompt}",
+                "Deliver verified code",
+                "Worktree impl",
+                picked_skills,
+                ["n1"],
+            ),
         ]
     else:
         nodes = [
-            {
-                "id": "n1",
-                "hero": "stark",
-                "goal": f"Design scope & edge cases for: {prompt}",
-                "why": "Prevent rework before implementation",
-                "context": "Architecture & interface plan",
-                "owned_files": ["*"],
-                "tools": ["git", "python3"],
-                "skills": picked_skills,
-                "limits": {"max_steps": 10, "timeout_s": 120},
-                "done_check": "design note logged",
-                "report_to": "fury",
-                "cmd": "python3 -c 'print(\"design_done\")'",
-                "depends_on": [],
-                "status": "pending",
-            },
-            {
-                "id": "n2",
-                "hero": "thor",
-                "goal": f"Implement & test: {prompt}",
-                "why": "Deliver verified working code",
-                "context": "Implementation in isolated worktree",
-                "owned_files": ["*"],
-                "tools": ["git", "python3", "pytest", "ruff"],
-                "skills": picked_skills,
-                "limits": {"max_steps": 15, "timeout_s": 180},
-                "done_check": "avengers verify",
-                "report_to": "fury",
-                "cmd": "python3 -c 'print(\"impl_done\")'",
-                "depends_on": ["n1"],
-                "status": "pending",
-            },
+            _make_node(
+                "n1",
+                "cap",
+                f"Lock frozen spec for: {prompt}",
+                "Freeze acceptance criteria",
+                "Product spec",
+                picked_skills,
+                [],
+            ),
+            _make_node(
+                "n2",
+                "stark",
+                f"Design architecture for: {prompt}",
+                "Clean modular plan",
+                "Architecture",
+                picked_skills,
+                ["n1"],
+            ),
+            _make_node(
+                "n3",
+                "wanda" if is_ui else "loki",
+                f"Check edge/a11y risks for: {prompt}",
+                "Catch failures early",
+                "Risk check",
+                picked_skills,
+                ["n1"],
+            ),
+            _make_node(
+                "n4",
+                "thor",
+                f"Implement & test: {prompt}",
+                "Deliver verified code",
+                "Worktree impl",
+                picked_skills,
+                ["n2", "n3"],
+            ),
         ]
     return {
         "mission_id": mid,
@@ -301,16 +337,24 @@ def run_mission(
         completed_stages.add("SIZED")
         _save_mission(state_dir, dag)
 
-    # 3. KICKOFF MEETING (medium/large only)
+    # 3. KICKOFF MEETING (medium/large only, Wong scribes)
     if size in {"medium", "large"} and "KICKOFF_MEETING" not in completed_stages:
         ok_t, msg_t = validate_stage_transition(
             size, list(completed_stages), "KICKOFF_MEETING"
         )
         if not ok_t:
             return ToolResult(ok=False, error_code="STAGE_SKIPPED", data=msg_t)
-        participants = sorted({n["hero"] for n in dag["nodes"]} | {"daredevil"})
+        participants = sorted(
+            {n["hero"] for n in dag["nodes"]} | {"cap", "daredevil", "wong"}
+        )
         run_meeting(
-            repo_root, mid, "kickoff", dag["prompt"], participants, chair="fury"
+            repo_root,
+            mid,
+            "kickoff",
+            dag["prompt"],
+            participants,
+            chair="fury",
+            scribe="wong",
         )
         append_event(repo_root, mid, "KICKOFF_MEETING", "STAGE_COMPLETED")
         completed_stages.add("KICKOFF_MEETING")
@@ -324,11 +368,19 @@ def run_mission(
         if not ok_t:
             return ToolResult(ok=False, error_code="STAGE_SKIPPED", data=msg_t)
         crawled = []
+        claims = []
         for u in research_urls or []:
             cr = crawl_and_cite(repo_root, u, hero="spiderman")
             if cr.ok:
                 crawled.append(cr.data)
-        ver_r = doctor_strange_verify([], crawled)
+                first_word = next(
+                    (w for w in cr.data.get("excerpt", "").split() if len(w) >= 5), ""
+                )
+                if first_word:
+                    claims.append(
+                        {"claim": f"Source {u} reachable", "url": u, "term": first_word}
+                    )
+        ver_r = doctor_strange_verify(claims, crawled)
         dag["research"] = {"sources": len(crawled), "verified": ver_r.data}
         append_event(
             repo_root,
@@ -340,7 +392,7 @@ def run_mission(
         completed_stages.add("RESEARCH")
         _save_mission(state_dir, dag)
 
-    # 5. WORK (DAG + Contracts + Inbox Delivery)
+    # 5. WORK (Parallel DAG waves + Contracts + Inbox Delivery + Pre-Merge Review)
     if "EXECUTING" not in completed_stages:
         ok_t, msg_t = validate_stage_transition(
             size, list(completed_stages), "EXECUTING"
@@ -350,99 +402,151 @@ def run_mission(
         base_head = (
             safe_git_cmd(repo_root, "rev-parse", "HEAD").stdout.strip() or "HEAD"
         )
-        for node in dag["nodes"]:
-            if node["id"] in completed_nodes or node.get("status") in {"done", "NO_OP"}:
-                continue
-            cmd = (node_cmds or {}).get(node["id"], node.get("cmd", ""))
-            if cmd == "NO_OP":
-                node["status"] = "NO_OP"
-                append_event(
-                    repo_root, mid, "EXECUTING", "NODE_COMPLETED", node_id=node["id"]
+
+        pending = [
+            n
+            for n in dag["nodes"]
+            if n["id"] not in completed_nodes
+            and n.get("status") not in {"done", "NO_OP"}
+        ]
+        done_ids = {
+            n["id"]
+            for n in dag["nodes"]
+            if n["id"] in completed_nodes or n.get("status") in {"done", "NO_OP"}
+        }
+
+        while pending:
+            wave = [
+                n
+                for n in pending
+                if all(d in done_ids for d in n.get("depends_on", []))
+            ]
+            if not wave:
+                return ToolResult(
+                    ok=False,
+                    error_code="DAG_CYCLE_DETECTED",
+                    data=[n["id"] for n in pending],
                 )
-                _save_mission(state_dir, dag)
-                continue
-            if cmd == "BLOCKED":
-                node["status"] = "BLOCKED"
+
+            def _exec_node(node: dict) -> tuple[dict, ToolResult | None, dict | None]:
+                cmd = (node_cmds or {}).get(node["id"], node.get("cmd", ""))
+                if cmd == "NO_OP":
+                    return node, None, {"special": "NO_OP"}
+                if cmd == "BLOCKED":
+                    return node, None, {"special": "BLOCKED"}
+                assignment = {
+                    "task_id": f"{mid}-{node['id']}",
+                    "hero": node["hero"],
+                    "goal": node.get("goal", dag["prompt"]),
+                    "why": node.get("why", "Mission step"),
+                    "context": node.get("context", dag["prompt"]),
+                    "owned_files": node.get("owned_files", ["*"]),
+                    "tools": node.get("tools", ["git", "python3"]),
+                    "skills": node.get("skills", ["python-craft"]),
+                    "limits": node.get("limits", {"max_steps": 10, "timeout_s": 120}),
+                    "done_check": node.get("done_check", "avengers verify"),
+                    "report_to": node.get("report_to", "fury"),
+                    "cmd": cmd,
+                }
+                ok_c, errs = validate_assignment(assignment)
+                if not ok_c:
+                    return (
+                        node,
+                        ToolResult(
+                            ok=False, error_code="CONTRACT_VALIDATION_FAILED", data=errs
+                        ),
+                        None,
+                    )
+                node["capsule"] = compile_context_capsule(repo_root, hq_root, mid, node)
+                sp = spawn_worker(
+                    repo_root, assignment["task_id"], cmd, assignment=assignment
+                )
+                if not sp.ok:
+                    return (
+                        node,
+                        ToolResult(ok=False, error_code=sp.error_code, data=sp.data),
+                        None,
+                    )
+                wt_dir = os.path.join(repo_root, ".worktrees", assignment["task_id"])
+                rev_n = run_independent_review(
+                    repo_root,
+                    hq_root,
+                    assignment["task_id"],
+                    impl_hero=node["hero"],
+                    reviewer_hero="daredevil",
+                    target_dir=wt_dir,
+                    write_globs=assignment["owned_files"],
+                    base_ref=base_head,
+                )
+                if not rev_n.ok:
+                    return node, rev_n, None
+                return node, None, assignment
+
+            with ThreadPoolExecutor(max_workers=min(3, len(wave))) as pool:
+                wave_results = list(pool.map(_exec_node, wave))
+
+            for node, err_res, info in wave_results:
+                if info and info.get("special") == "NO_OP":
+                    node["status"] = "NO_OP"
+                    done_ids.add(node["id"])
+                    append_event(
+                        repo_root,
+                        mid,
+                        "EXECUTING",
+                        "NODE_COMPLETED",
+                        node_id=node["id"],
+                    )
+                    _save_mission(state_dir, dag)
+                    continue
+                if info and info.get("special") == "BLOCKED":
+                    node["status"] = "BLOCKED"
+                    send_typed_message(
+                        repo_root,
+                        node["hero"],
+                        "fury",
+                        "blocker",
+                        node["id"],
+                        f"Node {node['id']} blocked.",
+                        reply_needed=True,
+                    )
+                    deliver_pending_mail(repo_root)
+                    _save_mission(state_dir, dag)
+                    return ToolResult(
+                        ok=False,
+                        error_code="SPEC_CONFLICT",
+                        data={"mission_id": mid, "node": node["id"]},
+                    )
+                if err_res is not None:
+                    node["status"] = "failed"
+                    _save_mission(state_dir, dag)
+                    return err_res
+                mg = merge_worker(repo_root, info["task_id"], require_review=True)
+                if not mg.ok:
+                    return mg
                 send_typed_message(
                     repo_root,
                     node["hero"],
                     "fury",
-                    "blocker",
+                    "handoff",
                     node["id"],
-                    f"Node {node['id']} blocked.",
-                    reply_needed=True,
+                    f"Completed {node['id']}",
+                    reply_needed=False,
                 )
                 deliver_pending_mail(repo_root)
-                _save_mission(state_dir, dag)
-                return ToolResult(
-                    ok=False,
-                    error_code="SPEC_CONFLICT",
-                    data={"mission_id": mid, "node": node["id"]},
+                node["status"] = "done"
+                done_ids.add(node["id"])
+                append_event(
+                    repo_root, mid, "EXECUTING", "NODE_COMPLETED", node_id=node["id"]
                 )
-
-            assignment = {
-                "task_id": f"{mid}-{node['id']}",
-                "hero": node["hero"],
-                "goal": node.get("goal", dag["prompt"]),
-                "why": node.get("why", "Mission step"),
-                "context": node.get("context", dag["prompt"]),
-                "owned_files": node.get("owned_files", ["*"]),
-                "tools": node.get("tools", ["git", "python3"]),
-                "skills": node.get("skills", ["python-craft"]),
-                "limits": node.get("limits", {"max_steps": 10, "timeout_s": 120}),
-                "done_check": node.get("done_check", "avengers verify"),
-                "report_to": node.get("report_to", "fury"),
-                "cmd": cmd,
-            }
-            ok_c, errs = validate_assignment(assignment)
-            if not ok_c:
-                return ToolResult(
-                    ok=False, error_code="CONTRACT_VALIDATION_FAILED", data=errs
-                )
-
-            node["capsule"] = compile_context_capsule(repo_root, hq_root, mid, node)
-            sp = spawn_worker(
-                repo_root, assignment["task_id"], cmd, assignment=assignment
-            )
-            if not sp.ok:
-                node["status"] = "failed"
                 _save_mission(state_dir, dag)
-                return ToolResult(ok=False, error_code=sp.error_code, data=sp.data)
-            wt_dir = os.path.join(repo_root, ".worktrees", assignment["task_id"])
-            ok_g, viol = enforce_write_globs(
-                wt_dir, base_head, assignment["owned_files"]
-            )
-            if not ok_g:
-                node["status"] = "failed"
-                _save_mission(state_dir, dag)
-                return ToolResult(
-                    ok=False, error_code="WRITE_GLOB_VIOLATION", data=viol
-                )
-            mg = merge_worker(repo_root, assignment["task_id"])
-            if not mg.ok:
-                return mg
 
-            send_typed_message(
-                repo_root,
-                node["hero"],
-                "fury",
-                "handoff",
-                node["id"],
-                f"Completed {node['id']} under {assignment['done_check']}",
-                reply_needed=False,
-            )
-            deliver_pending_mail(repo_root)
-            node["status"] = "done"
-            append_event(
-                repo_root, mid, "EXECUTING", "NODE_COMPLETED", node_id=node["id"]
-            )
-            _save_mission(state_dir, dag)
+            pending = [n for n in pending if n["id"] not in done_ids]
 
         append_event(repo_root, mid, "EXECUTING", "STAGE_COMPLETED")
         completed_stages.add("EXECUTING")
         _save_mission(state_dir, dag)
 
-    # 6. INDEPENDENT REVIEW GATE
+    # 6. FINAL INDEPENDENT REVIEW GATE
     if "REVIEW_GATE" not in completed_stages:
         ok_t, msg_t = validate_stage_transition(
             size, list(completed_stages), "REVIEW_GATE"
@@ -461,14 +565,14 @@ def run_mission(
         completed_stages.add("REVIEW_GATE")
         _save_mission(state_dir, dag)
 
-    # 7. DEBRIEF & LOG
+    # 7. DEBRIEF & LOG (Vision logs, Xavier prunes memory)
     if "DEBRIEF" not in completed_stages:
         ok_t, msg_t = validate_stage_transition(size, list(completed_stages), "DEBRIEF")
         if not ok_t:
             return ToolResult(ok=False, error_code="STAGE_SKIPPED", data=msg_t)
         append_log_entry(
             repo_root,
-            who="fury",
+            who="vision",
             task_id=mid,
             what_done=f"Mission ({size}): {dag['prompt'][:80]}",
             proof=", ".join(
@@ -478,6 +582,8 @@ def run_mission(
             next_step="Report to human boss",
         )
         memory_op(repo_root, "add", "fury", f"Mission {mid} ({size}) passed review.")
+        for h in sorted({n["hero"] for n in dag["nodes"]} | {"fury"}):
+            memory_op(repo_root, "prune", h)
         append_event(repo_root, mid, "DEBRIEF", "STAGE_COMPLETED")
         completed_stages.add("DEBRIEF")
         _save_mission(state_dir, dag)

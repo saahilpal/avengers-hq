@@ -14,7 +14,18 @@ RESERVED_NAMES = {".git", ".hg", ".svn"}
 
 
 def safe_git_cmd(repo_root: str, *args: str) -> subprocess.CompletedProcess:
-    """Run git with CVE-2026-55607 protections against malicious repo configs/hooks."""
+    """Run git with CVE-2026-55607 protections against malicious repo configs, hooks, and env overrides."""
+    env = os.environ.copy()
+    for bad_var in (
+        "GIT_SSH_COMMAND",
+        "GIT_EXTERNAL_DIFF",
+        "GIT_PAGER",
+        "GIT_EDITOR",
+        "GIT_EXEC_PATH",
+    ):
+        env.pop(bad_var, None)
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
     cmd = [
         "git",
         "-c",
@@ -35,7 +46,7 @@ def safe_git_cmd(repo_root: str, *args: str) -> subprocess.CompletedProcess:
         repo_root,
         *args,
     ]
-    return subprocess.run(cmd, check=False, text=True, capture_output=True)
+    return subprocess.run(cmd, check=False, text=True, capture_output=True, env=env)
 
 
 def safe_rel_path(repo_root: str, rel: str, allow_root: bool = False) -> str:

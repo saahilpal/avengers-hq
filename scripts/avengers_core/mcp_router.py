@@ -23,13 +23,23 @@ MCP_PURPOSE = {
 }
 
 ROLE_ALLOWED_SERVERS = {
-    "spiderman": {
+    "fury": set(MCP_PURPOSE.keys())
+    | {"research_crawl", "synap", "ruff", "pytest", "git", "jarvis-lite"},
+    "stark": {"context7", "synap", "rea", "jarvis-lite", "git"},
+    "thor": {
         "context7",
-        "scientific-literature_citations_viewer_mcp",
-        "scientific-literature_dataset_viewer",
-        "research_crawl",
+        "notebooks",
+        "data-agent-kit-plugin_dak-notebook",
+        "synap",
+        "ruff",
+        "pytest",
+        "git",
     },
-    "spider-man": {
+    "loki": {"context7", "synap", "git", "pytest"},
+    "widow": {"context7", "synap", "git", "rea"},
+    "punisher": {"context7", "synap", "git", "rea"},
+    "hulk": {"context7", "synap", "ruff", "pytest", "git"},
+    "spiderman": {
         "context7",
         "scientific-literature_citations_viewer_mcp",
         "scientific-literature_dataset_viewer",
@@ -40,29 +50,22 @@ ROLE_ALLOWED_SERVERS = {
         "scientific-literature_citations_viewer_mcp",
         "research_crawl",
     },
-    "doctor-strange": {
+    "cap": {"context7", "synap", "git"},
+    "shuri": {"StitchMCP", "visualization", "context7", "synap", "git"},
+    "wanda": {"StitchMCP", "visualization", "context7", "synap", "git"},
+    "vision": {"context7", "synap", "git", "scientific-literature_dataset_viewer"},
+    "xavier": {"context7", "synap", "git", "jarvis-lite"},
+    "wong": {"context7", "git"},
+    "daredevil": {"context7", "synap", "ruff", "pytest", "git"},
+    "hawkeye": {
         "context7",
-        "scientific-literature_citations_viewer_mcp",
-        "research_crawl",
-    },
-    "shuri": {"StitchMCP", "visualization", "context7"},
-    "wanda": {"StitchMCP", "visualization", "context7"},
-    "scarlet-witch": {"StitchMCP", "visualization", "context7"},
-    "thor": {
-        "context7",
-        "notebooks",
-        "data-agent-kit-plugin_dak-notebook",
         "synap",
         "ruff",
         "pytest",
         "git",
+        "scientific-literature_dataset_viewer",
     },
-    "stark": {"context7", "synap", "rea", "jarvis-lite", "git"},
-    "iron-man": {"context7", "synap", "rea", "jarvis-lite", "git"},
-    "fury": set(MCP_PURPOSE.keys())
-    | {"research_crawl", "synap", "ruff", "pytest", "git", "jarvis-lite"},
-    "nick-fury": set(MCP_PURPOSE.keys())
-    | {"research_crawl", "synap", "ruff", "pytest", "git", "jarvis-lite"},
+    "panther": {"context7", "synap", "git", "rea"},
 }
 
 

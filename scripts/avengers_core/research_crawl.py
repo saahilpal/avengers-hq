@@ -1,4 +1,4 @@
-"""Optional Crawl4AI (>=0.9.5) research plugin with SSRF guard, caching, citations, and quarantine."""
+"""Optional Crawl4AI (>=0.9.5) research plugin with IPv4/IPv6 + redirect SSRF guard, caching, citations, and quarantine."""
 
 import hashlib
 import ipaddress
@@ -10,7 +10,7 @@ import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from .contracts import ToolResult, resolve_state_dir
 from .quarantine import quarantine_untrusted_text
@@ -18,14 +18,7 @@ from .quarantine import quarantine_untrusted_text
 CRAWL4AI_VENV_PY = os.path.expanduser(
     "~/.local/share/avengers-hq/crawl4ai-venv/bin/python"
 )
-ALLOWED_RESEARCH_HEROES = {
-    "spiderman",
-    "spider-man",
-    "strange",
-    "doctor-strange",
-    "fury",
-    "nick-fury",
-}
+ALLOWED_RESEARCH_HEROES = {"spiderman", "strange", "fury"}
 
 
 def _is_safe_public_url(url: str) -> tuple[bool, str]:
@@ -37,17 +30,39 @@ def _is_safe_public_url(url: str) -> tuple[bool, str]:
         return False, f"Blocked local host: {host}"
     try:
         ip = ipaddress.ip_address(host)
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_reserved
+            or ip.is_multicast
+        ):
             return False, f"Blocked private/link-local IP: {ip}"
     except ValueError:
         try:
-            resolved = socket.gethostbyname(host)
-            ip = ipaddress.ip_address(resolved)
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
-                return False, f"Blocked resolved private IP: {resolved}"
+            infos = socket.getaddrinfo(host, None)
+            for info in infos:
+                addr = info[4][0].split("%")[0]
+                ip = ipaddress.ip_address(addr)
+                if (
+                    ip.is_private
+                    or ip.is_loopback
+                    or ip.is_link_local
+                    or ip.is_reserved
+                    or ip.is_multicast
+                ):
+                    return False, f"Blocked resolved private IP: {addr}"
         except OSError:
             pass
     return True, "ok"
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        ok_u, reason = _is_safe_public_url(newurl)
+        if not ok_u:
+            raise urllib.error.URLError(f"SSRF redirect blocked: {reason}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def _strip_html(html: str) -> str:
@@ -65,26 +80,40 @@ def _crawl_with_crawl4ai_venv(url: str, timeout_s: int = 20) -> str | None:
         "async def run(u):\n"
         "    async with AsyncWebCrawler() as c:\n"
         "        r = await c.arun(url=u)\n"
-        "        print((r.markdown or '')[:12000])\n"
+        "        print((r.markdown or '')[:24000])\n"
         "asyncio.run(run(sys.argv[1]))\n"
     )
-    r = subprocess.run(
-        [CRAWL4AI_VENV_PY, "-c", code, url],
-        check=False,
-        text=True,
-        capture_output=True,
-        timeout=timeout_s,
-    )
-    if r.returncode == 0 and r.stdout.strip():
-        return r.stdout.strip()
+    try:
+        r = subprocess.run(
+            [CRAWL4AI_VENV_PY, "-c", code, url],
+            check=False,
+            text=True,
+            capture_output=True,
+            timeout=timeout_s,
+        )
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip()
+    except (subprocess.TimeoutExpired, OSError):
+        return None
     return None
 
 
 def _crawl_urllib_fallback(url: str, timeout_s: int = 10) -> str:
+    opener = urllib.request.build_opener(_SafeRedirectHandler())
     req = urllib.request.Request(url, headers={"User-Agent": "AvengersHQ-Research/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-        raw = resp.read(200_000).decode("utf-8", errors="ignore")
-    return _strip_html(raw)[:12000]
+    with opener.open(req, timeout=timeout_s) as resp:
+        ctype = (resp.headers.get("Content-Type") or "").lower()
+        if ctype and not any(t in ctype for t in ("text/", "json", "xml", "markdown")):
+            raise ValueError(f"Unsupported Content-Type: {ctype}")
+        raw = resp.read(250_000).decode("utf-8", errors="ignore")
+    return _strip_html(raw)[:24000]
+
+
+def _norm_url(u: str) -> str:
+    p = urllib.parse.urlparse(u.strip())
+    return urllib.parse.urlunparse(
+        (p.scheme.lower(), p.netloc.lower(), p.path.rstrip("/"), p.params, p.query, "")
+    )
 
 
 def crawl_and_cite(
@@ -92,6 +121,7 @@ def crawl_and_cite(
     url: str,
     hero: str = "spiderman",
     use_cache: bool = True,
+    max_age_days: int = 7,
     fetcher=None,
 ) -> ToolResult:
     """Crawl public URL, quarantine untrusted text, cache result, and attach URL + date citation."""
@@ -106,14 +136,21 @@ def crawl_and_cite(
     state_dir = resolve_state_dir(repo_root)
     cache_dir = os.path.join(state_dir, "research_cache")
     os.makedirs(cache_dir, exist_ok=True)
-    key = hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
+    key = hashlib.sha256(_norm_url(url).encode("utf-8")).hexdigest()[:16]
     cache_path = os.path.join(cache_dir, f"{key}.json")
 
     if use_cache and os.path.exists(cache_path):
-        with open(cache_path, encoding="utf-8") as f:
-            cached = json.load(f)
-        cached["cached"] = True
-        return ToolResult(ok=True, data=cached)
+        try:
+            with open(cache_path, encoding="utf-8") as f:
+                cached = json.load(f)
+            cdate = datetime.strptime(
+                cached.get("date", "1970-01-01"), "%Y-%m-%d"
+            ).replace(tzinfo=UTC)
+            if datetime.now(UTC) - cdate <= timedelta(days=max_age_days):
+                cached["cached"] = True
+                return ToolResult(ok=True, data=cached)
+        except (OSError, json.JSONDecodeError, ValueError):
+            pass
 
     engine = "custom"
     if fetcher is not None:
@@ -127,10 +164,18 @@ def crawl_and_cite(
             try:
                 raw_text = _crawl_urllib_fallback(url)
                 engine = "urllib_fallback"
-            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
                 return ToolResult(
                     ok=False, error_code="CRAWL_FAILED", retryable=True, data=str(exc)
                 )
+
+    if not raw_text or not raw_text.strip():
+        return ToolResult(
+            ok=False,
+            error_code="EMPTY_CONTENT",
+            retryable=True,
+            data="Crawled page returned empty text",
+        )
 
     q = quarantine_untrusted_text(raw_text)
     record = {
@@ -142,6 +187,7 @@ def crawl_and_cite(
         "injection_detected": q["injection_detected"],
         "secrets_redacted": q["secrets_redacted"],
         "excerpt": q["sanitized_text"][:4000],
+        "content": q["sanitized_text"][:24000],
         "untrusted_data": True,
         "shell_access": False,
         "credentials_access": False,
@@ -155,17 +201,20 @@ def doctor_strange_verify(
     claims: list[dict], crawled_records: list[dict]
 ) -> ToolResult:
     """Verify research claims against crawled primary sources; mark unverifiable claims 'unknown'."""
-    by_url = {r["url"]: r for r in crawled_records if r.get("url")}
+    by_url = {_norm_url(r["url"]): r for r in crawled_records if r.get("url")}
     verified = []
     for c in claims:
         url = c.get("url", "")
-        term = c.get("term", "")
-        rec = by_url.get(url)
-        if not rec or not term:
+        terms = c.get("terms") or ([c["term"]] if c.get("term") else [])
+        rec = by_url.get(_norm_url(url))
+        haystack = re.sub(
+            r"\s+", " ", (rec or {}).get("content") or (rec or {}).get("excerpt", "")
+        ).lower()
+        if not rec or not terms:
             verified.append(
                 {"claim": c.get("claim", ""), "url": url, "status": "unknown"}
             )
-        elif term.lower() in rec.get("excerpt", "").lower():
+        elif all(t.lower() in haystack for t in terms):
             verified.append(
                 {
                     "claim": c.get("claim", ""),

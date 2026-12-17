@@ -33,13 +33,16 @@ def _connect(repo_root: str) -> sqlite3.Connection:
             target_file TEXT DEFAULT '',
             valid_from TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'active',
-            promote_to_hook INTEGER NOT NULL DEFAULT 0
+            promote_to_hook INTEGER NOT NULL DEFAULT 0,
+            supersedes INTEGER
         )
         """
     )
     cols = {r[1] for r in conn.execute("PRAGMA table_info(memories)").fetchall()}
     if "target_file" not in cols:
         conn.execute("ALTER TABLE memories ADD COLUMN target_file TEXT DEFAULT ''")
+    if "supersedes" not in cols:
+        conn.execute("ALTER TABLE memories ADD COLUMN supersedes INTEGER")
     conn.commit()
     return conn
 
@@ -123,6 +126,7 @@ def memory_op(
     content: str = "",
     layer: str = "Procedural",
     target_file: str = "",
+    supersedes_id: int | None = None,
 ) -> ToolResult:
     now = datetime.now(UTC).strftime("%Y-%m-%d")
     commit = _head_commit(repo_root)
@@ -130,9 +134,14 @@ def memory_op(
 
     if sub == "add":
         with closing(_connect(repo_root)) as conn:
+            if supersedes_id is not None:
+                conn.execute(
+                    "UPDATE memories SET status='superseded' WHERE id=? AND hero=?",
+                    (supersedes_id, hero),
+                )
             conn.execute(
-                "INSERT INTO memories (hero, layer, content, score, corrections, anchor_commit, ast_hash, target_file, valid_from) VALUES (?, ?, ?, 0.8, 0, ?, ?, ?, ?)",
-                (hero, layer, content, commit, ahash, target_file, now),
+                "INSERT INTO memories (hero, layer, content, score, corrections, anchor_commit, ast_hash, target_file, valid_from, supersedes) VALUES (?, ?, ?, 0.8, 0, ?, ?, ?, ?, ?)",
+                (hero, layer, content, commit, ahash, target_file, now, supersedes_id),
             )
             conn.commit()
         path = compile_markdown(repo_root, hero)
@@ -211,9 +220,20 @@ def memory_op(
     if sub == "list":
         with closing(_connect(repo_root)) as conn:
             rows = conn.execute(
-                "SELECT id, layer, content, score, corrections, status, promote_to_hook FROM memories WHERE hero=?",
+                "SELECT id, layer, content, score, corrections, status, promote_to_hook FROM memories WHERE hero=? AND status='active' ORDER BY score DESC, id DESC",
                 (hero,),
             ).fetchall()
         return ToolResult(ok=True, data={"hero": hero, "entries": rows})
+
+    if sub == "search":
+        q = f"%{content.lower()}%"
+        with closing(_connect(repo_root)) as conn:
+            rows = conn.execute(
+                "SELECT id, layer, content, score, target_file FROM memories WHERE hero=? AND status='active' AND (LOWER(content) LIKE ? OR LOWER(target_file) LIKE ?) ORDER BY score DESC, id DESC LIMIT 20",
+                (hero, q, q),
+            ).fetchall()
+        return ToolResult(
+            ok=True, data={"hero": hero, "query": content, "entries": rows}
+        )
 
     return ToolResult(ok=False, error_code="UNKNOWN_SUBCMD", data=sub)

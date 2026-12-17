@@ -16,11 +16,34 @@ BANNED_AI_TELLS = (
     "in conclusion, it is important to note",
 )
 
+SKIP_DIRS = {
+    ".git",
+    ".worktrees",
+    ".synap",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "venv",
+    ".hq",
+    ".team",
+}
+
+
+def _is_abstract_or_protocol(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    for dec in node.decorator_list:
+        name = dec.id if isinstance(dec, ast.Name) else getattr(dec, "attr", "")
+        if name in {"abstractmethod", "overload"}:
+            return True
+    return False
+
 
 def _scan_python_slop(path: str, rel: str) -> list[dict]:
     issues = []
-    with open(path, encoding="utf-8", errors="ignore") as f:
-        txt = f.read()
+    try:
+        with open(path, encoding="utf-8", errors="ignore") as f:
+            txt = f.read()
+    except OSError:
+        return issues
     try:
         tree = ast.parse(txt)
     except SyntaxError:
@@ -51,24 +74,27 @@ def _scan_python_slop(path: str, rel: str) -> list[dict]:
                         "detail": "except Exception: pass",
                     }
                 )
+        if isinstance(node, ast.Raise):
+            exc = node.exc
+            is_nie = (
+                isinstance(exc, ast.Call)
+                and isinstance(exc.func, ast.Name)
+                and exc.func.id == "NotImplementedError"
+            ) or (isinstance(exc, ast.Name) and exc.id == "NotImplementedError")
+            if is_nie:
+                issues.append(
+                    {
+                        "kind": "stub_not_implemented",
+                        "file": rel,
+                        "line": node.lineno,
+                        "detail": "NotImplementedError stub",
+                    }
+                )
         if (
-            isinstance(node, ast.Raise)
-            and isinstance(node.exc, ast.Call)
-            and isinstance(node.exc.func, ast.Name)
-            and node.exc.func.id == "NotImplementedError"
-        ):
-            issues.append(
-                {
-                    "kind": "stub_not_implemented",
-                    "file": rel,
-                    "line": node.lineno,
-                    "detail": "NotImplementedError stub",
-                }
-            )
-        if (
-            isinstance(node, ast.FunctionDef)
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
             and len(node.body) == 1
             and isinstance(node.body[0], ast.Pass)
+            and not _is_abstract_or_protocol(node)
         ):
             issues.append(
                 {
@@ -92,39 +118,43 @@ def _scan_python_slop(path: str, rel: str) -> list[dict]:
     return issues
 
 
-def _scan_prompt_slop(repo_root: str) -> list[dict]:
-    issues = []
+def _scan_prompt_slop(repo_root: str) -> tuple[list[dict], list[dict]]:
+    blocking: list[dict] = []
+    warnings: list[dict] = []
     agents_md = os.path.join(repo_root, "AGENTS.md")
-    if os.path.exists(agents_md):
-        with open(agents_md, encoding="utf-8") as f:
-            lines = f.read().splitlines()
-        if len(lines) > 100:
-            issues.append(
-                {
-                    "kind": "prompt_bloat",
-                    "file": "AGENTS.md",
-                    "line": len(lines),
-                    "detail": f"AGENTS.md has {len(lines)} lines (>100)",
-                }
-            )
+    if os.path.isfile(agents_md) and not os.path.islink(agents_md):
+        try:
+            with open(agents_md, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+            if len(lines) > 100:
+                warnings.append(
+                    {
+                        "kind": "prompt_bloat",
+                        "file": "AGENTS.md",
+                        "line": len(lines),
+                        "detail": f"AGENTS.md has {len(lines)} lines (>100)",
+                    }
+                )
+        except OSError:
+            pass
 
-    for root, dirs, files in os.walk(repo_root):
-        dirs[:] = [
-            d
-            for d in dirs
-            if d not in {".git", ".worktrees", ".synap", "node_modules", "__pycache__"}
-        ]
+    for root, dirs, files in os.walk(repo_root, followlinks=False):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
         for fn in files:
             if not fn.endswith(".md"):
                 continue
             p = os.path.join(root, fn)
+            if os.path.islink(p):
+                continue
             rel = os.path.relpath(p, repo_root)
-            with open(p, encoding="utf-8", errors="ignore") as f:
-                txt = f.read()
-            low = txt.lower()
+            try:
+                with open(p, encoding="utf-8", errors="ignore") as f:
+                    low = f.read().lower()
+            except OSError:
+                continue
             for tell in BANNED_AI_TELLS:
                 if tell in low:
-                    issues.append(
+                    blocking.append(
                         {
                             "kind": "ai_filler_tell",
                             "file": rel,
@@ -132,7 +162,7 @@ def _scan_prompt_slop(repo_root: str) -> list[dict]:
                             "detail": f"banned phrase: {tell}",
                         }
                     )
-    return issues
+    return blocking, warnings
 
 
 def _scan_dead_skills(repo_root: str) -> list[dict]:
@@ -142,48 +172,55 @@ def _scan_dead_skills(repo_root: str) -> list[dict]:
         return []
     cutoff = datetime.now(UTC) - timedelta(days=30)
     active = set()
-    with open(metrics_path, encoding="utf-8") as f:
-        for line in f:
-            try:
-                evt = json.loads(line)
-                if evt.get("skill") and datetime.fromisoformat(evt["ts"]) >= cutoff:
-                    active.add(evt["skill"])
-            except (json.JSONDecodeError, KeyError, ValueError, TypeError):
-                continue
+    try:
+        with open(metrics_path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    evt = json.loads(line)
+                    if evt.get("skill"):
+                        dt = datetime.fromisoformat(evt["ts"])
+                        if dt.tzinfo is None:
+                            dt = dt.replace(tzinfo=UTC)
+                        if dt >= cutoff:
+                            active.add(evt["skill"])
+                except (json.JSONDecodeError, KeyError, ValueError):
+                    continue
+    except OSError:
+        return []
     skills_dir = os.path.join(repo_root, ".agents/skills")
     if not os.path.isdir(skills_dir):
         return []
-    issues = []
-    for sname in sorted(os.listdir(skills_dir)):
-        if sname not in active:
-            issues.append(
+    dead = []
+    for s in sorted(os.listdir(skills_dir)):
+        if os.path.isdir(os.path.join(skills_dir, s)) and s not in active:
+            dead.append(
                 {
                     "kind": "unused_skill_30d",
-                    "file": f".agents/skills/{sname}",
+                    "file": f".agents/skills/{s}",
                     "line": 1,
-                    "detail": "0 activations in 30d",
+                    "detail": f"{s} unused >30d",
                 }
             )
-    return issues
+    return dead
 
 
 def run_deslop(repo_root: str) -> ToolResult:
-    findings = []
-    for root, dirs, files in os.walk(repo_root):
-        dirs[:] = [
-            d
-            for d in dirs
-            if d not in {".git", ".worktrees", ".synap", "node_modules", "__pycache__"}
-        ]
+    findings: list[dict] = []
+    for root, dirs, files in os.walk(repo_root, followlinks=False):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
         for fn in files:
-            if fn.endswith(".py") and fn != "deslop.py":
+            if fn.endswith(".py"):
                 p = os.path.join(root, fn)
+                if os.path.islink(p):
+                    continue
                 findings.extend(_scan_python_slop(p, os.path.relpath(p, repo_root)))
-    findings.extend(_scan_prompt_slop(repo_root))
-    findings.extend(_scan_dead_skills(repo_root))
+
+    prompt_block, warnings = _scan_prompt_slop(repo_root)
+    findings.extend(prompt_block)
+    warnings.extend(_scan_dead_skills(repo_root))
+    ok = len(findings) == 0
     return ToolResult(
-        ok=len(findings) == 0,
-        data={"slop_count": len(findings), "findings": findings[:50]},
-        error_code=None if not findings else "SLOP_DETECTED",
-        truncated=len(findings) > 50,
+        ok=ok,
+        data={"slop_count": len(findings), "findings": findings, "warnings": warnings},
+        error_code=None if ok else "SLOP_DETECTED",
     )

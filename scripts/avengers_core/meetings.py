@@ -46,6 +46,7 @@ def run_meeting(
     participants: list[str],
     positions: list[dict[str, Any]] | None = None,
     chair: str = "fury",
+    scribe: str = "wong",
     max_rounds: int = 2,
 ) -> ToolResult:
     """Run a 1-agenda, <=2-round chaired meeting and record minutes + owners + next actions."""
@@ -94,7 +95,7 @@ def run_meeting(
     lock_path = os.path.join(state_dir, ".meeting.lock")
     ts = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
     lines = [
-        f"\n## [{ts}] {kind.upper()} — {mission_id} (Chair: {chair}, Rounds: {rounds_used})",
+        f"\n## [{ts}] {kind.upper()} — {mission_id} (Chair: {chair}, Scribe: {scribe}, Rounds: {rounds_used})",
         f"- **Agenda:** {agenda}",
         f"- **Participants:** {', '.join(participants)}",
         "- **Round 1 Positions:**",
@@ -122,9 +123,9 @@ def run_meeting(
 
     append_log_entry(
         repo_root,
-        who=chair,
+        who=scribe,
         task_id=mission_id,
-        what_done=f"{kind} meeting ({rounds_used} rounds)",
+        what_done=f"{kind} meeting ({rounds_used} rounds, chair={chair})",
         proof=f"{mpath}",
         problems="; ".join(d.get("risk", "") for d in disagreements) or "none",
         next_step="; ".join(next_actions[:2]),

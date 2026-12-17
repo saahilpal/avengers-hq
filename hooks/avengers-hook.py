@@ -21,11 +21,11 @@ from avengers_core.quarantine import (
 
 BLOCK_CMD_PATTERNS = [
     (
-        r"(?:--no-verify\b|\bgit\s+commit\b.*\s-n\b)",
+        r"(?:--no-verify\b|\bgit(?:\s+-[Cc]\s+\S+)*\s+commit\b.*(?:\s-n\b|\s-[a-zA-Z]*n[a-zA-Z]*\b))",
         "git --no-verify / -n bypasses verification gates",
     ),
     (
-        r"\bgit\s+push\s+.*(?:--force(?:-with-lease)?|-f)\b",
+        r"\bgit(?:\s+-[Cc]\s+\S+)*\s+push\s+.*(?:--force(?:-with-lease)?|-f\b|\+)",
         "force-push requires explicit human approval",
     ),
     (
@@ -37,12 +37,23 @@ BLOCK_CMD_PATTERNS = [
         "secret exfiltration blocked",
     ),
     (
-        r"\b(?:pip3?|uv\s+pip|npm|pnpm|yarn)\s+(?:install|add)\b",
+        r"\b(?:pip3?|python3?\s+-m\s+pip|uv\s+pip|npm|pnpm|yarn|bun)\s+(?:install|add)\b|\buv\s+add\b",
         "unverified package install blocked (anti-slopsquatting gate)",
     ),
 ]
 
-PROTECTED_WRITE_PATHS = (".git/hooks/", ".git/config", ".mcp.json")
+PROTECTED_WRITE_PATHS = (
+    ".git/hooks/",
+    ".git/config",
+    ".mcp.json",
+    ".cursor/mcp.json",
+    ".vscode/mcp.json",
+    ".claude/settings.local.json",
+    ".gemini/settings.json",
+    ".hq/.frozen-tests.json",
+    ".team/.frozen-tests.json",
+    "hooks/",
+)
 
 
 def detect_harness(payload: dict) -> str:
@@ -80,28 +91,29 @@ def handle_pre_tool_use(repo_root: str, harness: str, payload: dict) -> int:
             if re.search(pat, cmd):
                 return emit_deny(harness, reason)
         for prot in PROTECTED_WRITE_PATHS:
-            if prot in cmd and re.search(
-                r"(?:>|>>|\bsed\s+-i|\bmv\b|\brm\b|\bcp\b|\btee\b)", cmd
+            p_base = prot.rstrip("/")
+            if p_base in cmd and re.search(
+                r"(?:>|>>|\bsed\s+-i|\bmv\b|\brm\b|\bcp\b|\btee\b|\bdd\b|\bln\b|\btruncate\b|\bchmod\b|\bgit\s+config\b|\bpython3?\s+-c\b)",
+                cmd,
             ):
                 return emit_deny(harness, f"shell mutation of protected path ({prot})")
 
-    target = ti.get("path") or ti.get("file_path") or ti.get("TargetFile") or ""
+    target = (
+        ti.get("path")
+        or ti.get("file_path")
+        or ti.get("TargetFile")
+        or ti.get("target_file")
+        or ti.get("notebook_path")
+        or ""
+    )
     if isinstance(target, str) and target:
+        real_root = os.path.realpath(repo_root)
         try:
-            real_target = safe_rel_path(
-                repo_root,
-                os.path.relpath(
-                    os.path.join(repo_root, target)
-                    if not os.path.isabs(target)
-                    else target,
-                    repo_root,
-                ),
-            )
+            abs_t = target if os.path.isabs(target) else os.path.join(real_root, target)
+            real_target = safe_rel_path(real_root, os.path.relpath(abs_t, real_root))
         except ValueError as exc:
             return emit_deny(harness, str(exc))
-        rel_norm = os.path.relpath(real_target, os.path.realpath(repo_root)).replace(
-            "\\", "/"
-        )
+        rel_norm = os.path.relpath(real_target, real_root).replace("\\", "/")
         for prot in PROTECTED_WRITE_PATHS:
             if rel_norm == prot.rstrip("/") or rel_norm.startswith(prot):
                 return emit_deny(harness, f"protected path write ({prot})")
@@ -111,8 +123,13 @@ def handle_pre_tool_use(repo_root: str, harness: str, payload: dict) -> int:
             try:
                 with open(frozen_path, encoding="utf-8") as f:
                     frozen = json.load(f)
-                frozen_lower = {k.lower() for k in frozen}
-                if rel_norm.lower() in frozen_lower:
+                frozen_lower = {
+                    os.path.normpath(k).replace("\\", "/").lower() for k in frozen
+                }
+                if (
+                    os.path.normpath(rel_norm).replace("\\", "/").lower()
+                    in frozen_lower
+                ):
                     return emit_deny(
                         harness, f"frozen acceptance test ({rel_norm}) is locked"
                     )
@@ -216,10 +233,13 @@ def handle_pre_compact(repo_root: str, harness: str, payload: dict) -> int:
         "touched_files": payload.get("touched_files", []),
         "open_questions": payload.get("open_questions", []),
     }
-    with open(
-        os.path.join(state_dir, ".compact-state.json"), "w", encoding="utf-8"
-    ) as f:
+    compact_p = os.path.join(state_dir, ".compact-state.json")
+    tmp_p = f"{compact_p}.tmp.{os.getpid()}"
+    with open(tmp_p, "w", encoding="utf-8") as f:
         json.dump(snap, f, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp_p, compact_p)
     if harness == "gemini":
         print(json.dumps({}))
     return 0
@@ -246,7 +266,9 @@ def _process_transcript_cursor(
     with open(transcript_path, "rb") as tf:
         tf.seek(0, os.SEEK_END)
         end = tf.tell()
-        if end <= offset:
+        if end < offset:
+            offset = 0
+        if end == offset:
             return
         tf.seek(offset)
         chunk = tf.read().decode("utf-8", errors="ignore")

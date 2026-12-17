@@ -11,7 +11,7 @@ HQ_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from avengers_core.board_cas import board_op, inbox_op
-from avengers_core.contracts import resolve_state_dir
+from avengers_core.contracts import HERO_REGISTRY, resolve_state_dir
 from avengers_core.deslop import run_deslop
 from avengers_core.evolve import run_evolve
 from avengers_core.llm_wire import wire_provider
@@ -19,7 +19,7 @@ from avengers_core.mcp_router import mcp_op
 from avengers_core.meetings import run_meeting
 from avengers_core.memory_coala import memory_op
 from avengers_core.mission import run_mission
-from avengers_core.research_crawl import crawl_and_cite
+from avengers_core.research_crawl import crawl_and_cite, doctor_strange_verify
 from avengers_core.security_verify import cmd_audit, cmd_verify, freeze_tests
 from avengers_core.skills_mgr import skill_op
 from avengers_core.swarm import (
@@ -31,132 +31,8 @@ from avengers_core.swarm import (
 )
 
 CLAUDE_HEROES = [
-    (
-        "nick-fury",
-        "Nick Fury (Leadership): CEO, Chief Strategist, and sole human interface orchestrating the Avengers.",
-        "Read, Grep, Glob, Bash",
-        "sonnet",
-        ".agents/leadership/agents/fury.md",
-    ),
-    (
-        "iron-man",
-        "Iron Man (Forge): Chief Architect for system design, context pipelines, synap AST mapping, and Jarvis-Lite routing.",
-        "Read, Grep, Glob, Bash",
-        "sonnet",
-        ".agents/forge/agents/stark.md",
-    ),
-    (
-        "thor",
-        "Thor (Forge): Lead Builder for clean implementation, TDD tests, performance tuning, and release prep.",
-        "Read, Edit, Write, Grep, Glob, Bash",
-        "sonnet",
-        ".agents/forge/agents/thor.md",
-    ),
-    (
-        "loki",
-        "Loki (Chaos): Edge-case breaker for race conditions, weird inputs, and failure-mode hunting before coding.",
-        "Read, Grep, Glob",
-        "sonnet",
-        ".agents/chaos/agents/loki.md",
-    ),
-    (
-        "black-widow",
-        "Black Widow (Chaos): Security and privacy guardian for auth boundaries, secrets, and untrusted-input quarantine.",
-        "Read, Grep, Glob, Bash",
-        "sonnet",
-        ".agents/chaos/agents/widow.md",
-    ),
-    (
-        "punisher",
-        "Punisher (Chaos): Red-team gap hunter for CI/CD, APIs, hooks, and workflow loopholes.",
-        "Read, Grep, Glob, Bash",
-        "sonnet",
-        ".agents/chaos/agents/punisher.md",
-    ),
-    (
-        "daredevil",
-        "Daredevil (Assurance): Truth veto auditor verifying every file path, symbol, and claim against raw tool output.",
-        "Read, Grep, Glob, Bash",
-        "sonnet",
-        ".agents/assurance/agents/daredevil.md",
-    ),
-    (
-        "hawkeye",
-        "Hawkeye (Assurance): Eval and test veto auditor verifying real test runs, coverage, and pass@k reliability.",
-        "Read, Grep, Glob, Bash",
-        "sonnet",
-        ".agents/assurance/agents/hawkeye.md",
-    ),
-    (
-        "black-panther",
-        "Black Panther (Assurance): Security and release veto auditor blocking unsafe permissions or unverified releases.",
-        "Read, Grep, Glob, Bash",
-        "sonnet",
-        ".agents/assurance/agents/panther.md",
-    ),
-    (
-        "spider-man",
-        "Spider-Man (Research): Tech and OSS trend scout for libraries, docs, and community patterns.",
-        "Read, Grep, Glob, WebSearch, WebFetch",
-        "haiku",
-        ".agents/research/agents/spiderman.md",
-    ),
-    (
-        "doctor-strange",
-        "Doctor Strange (Research): Primary-source fact-checker verifying claims against official docs and release notes.",
-        "Read, Grep, Glob, WebSearch, WebFetch",
-        "sonnet",
-        ".agents/research/agents/strange.md",
-    ),
-    (
-        "captain-america",
-        "Captain America (Product): Product lead turning short requests into clear specs and frozen acceptance criteria.",
-        "Read, Grep, Glob",
-        "sonnet",
-        ".agents/product/agents/cap.md",
-    ),
-    (
-        "shuri",
-        "Shuri (Design): UX architect mapping user flows, edge states, and interaction clarity.",
-        "Read, Grep, Glob",
-        "sonnet",
-        ".agents/design/agents/shuri.md",
-    ),
-    (
-        "scarlet-witch",
-        "Scarlet Witch (Design): Design systems and accessibility specialist for visual consistency and a11y.",
-        "Read, Grep, Glob",
-        "sonnet",
-        ".agents/design/agents/wanda.md",
-    ),
-    (
-        "hulk",
-        "Hulk (Chaos): Human-only emergency specialist and Red-Green Smash TDD enforcer.",
-        "Read, Edit, Write, Grep, Glob, Bash",
-        "sonnet",
-        ".agents/chaos/agents/hulk.md",
-    ),
-    (
-        "vision",
-        "Vision (Archive): Audit, decision log, scorecard, and Mind Stone verification specialist.",
-        "Read, Grep, Glob",
-        "sonnet",
-        ".agents/archive/agents/vision.md",
-    ),
-    (
-        "professor-x",
-        "Professor X (Archive): CoALA 3-layer memory curator and knowledge hygiene lead.",
-        "Read, Grep, Glob",
-        "sonnet",
-        ".agents/archive/agents/xavier.md",
-    ),
-    (
-        "wong",
-        "Wong (Archive): Meeting room serializer, changelog, and operational runbook keeper.",
-        "Read, Grep, Glob",
-        "haiku",
-        ".agents/archive/agents/wong.md",
-    ),
+    (slug, info["desc"], info["tools"], info["model"], info["path"])
+    for slug, info in HERO_REGISTRY.items()
 ]
 
 
@@ -370,11 +246,15 @@ def main() -> int:
         return _print_res(run_evolve(repo_root, hq_root, dry_run=dry))
     if cmd == "run":
         resume_id = None
+        urls = []
         prompt_parts = []
         i = 0
         while i < len(rest):
             if rest[i] == "--resume" and i + 1 < len(rest):
                 resume_id = rest[i + 1]
+                i += 2
+            elif rest[i] == "--url" and i + 1 < len(rest):
+                urls.append(rest[i + 1])
                 i += 2
             else:
                 prompt_parts.append(rest[i])
@@ -382,11 +262,13 @@ def main() -> int:
         prompt = " ".join(prompt_parts)
         if not prompt and not resume_id:
             print(
-                'Usage: avengers run "<mission>" [--resume <mission_id>]',
+                'Usage: avengers run "<mission>" [--resume <mission_id>] [--url <url>]',
                 file=sys.stderr,
             )
             return 2
-        res = run_mission(repo_root, hq_root, prompt, resume_id=resume_id)
+        res = run_mission(
+            repo_root, hq_root, prompt, resume_id=resume_id, research_urls=urls or None
+        )
         return _print_res(res)
     if cmd == "meeting":
         if len(rest) < 3:
@@ -400,20 +282,44 @@ def main() -> int:
     if cmd == "mcp":
         sub = rest[0] if rest else "list"
         hero = "fury"
-        if "--hero" in rest:
-            hi = rest.index("--hero")
-            if hi + 1 < len(rest):
-                hero = rest[hi + 1]
-        return _print_res(mcp_op(repo_root, sub, rest[1:], hero=hero))
+        clean = []
+        i = 1
+        while i < len(rest):
+            if rest[i] == "--hero" and i + 1 < len(rest):
+                hero = rest[i + 1]
+                i += 2
+            else:
+                clean.append(rest[i])
+                i += 1
+        return _print_res(mcp_op(repo_root, sub, clean, hero=hero))
     if cmd == "crawl":
         if not rest:
-            print("Usage: avengers crawl <url> [hero]", file=sys.stderr)
+            print("Usage: avengers crawl <url> [hero] [--no-cache]", file=sys.stderr)
             return 1
+        use_cache = "--no-cache" not in rest
+        args = [a for a in rest if a != "--no-cache"]
         return _print_res(
             crawl_and_cite(
-                repo_root, rest[0], hero=rest[1] if len(rest) > 1 else "spiderman"
+                repo_root,
+                args[0],
+                hero=args[1] if len(args) > 1 else "spiderman",
+                use_cache=use_cache,
             )
         )
+    if cmd == "verify-claims":
+        if not rest or not os.path.isfile(rest[0]):
+            print("Usage: avengers verify-claims <claims.json>", file=sys.stderr)
+            return 1
+        with open(rest[0], encoding="utf-8") as cf:
+            claims = json.load(cf)
+        cache_dir = os.path.join(resolve_state_dir(repo_root), "research_cache")
+        recs = []
+        if os.path.isdir(cache_dir):
+            for fn in sorted(os.listdir(cache_dir)):
+                if fn.endswith(".json"):
+                    with open(os.path.join(cache_dir, fn), encoding="utf-8") as rf:
+                        recs.append(json.load(rf))
+        return _print_res(doctor_strange_verify(claims, recs))
     if cmd == "freeze-tests":
         return _print_res(freeze_tests(repo_root, rest))
     if cmd == "verify":

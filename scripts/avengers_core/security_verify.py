@@ -48,8 +48,11 @@ def cmd_audit(repo_root: str) -> ToolResult:
     for rel_mcp in MCP_FILES:
         mcp_path = os.path.join(repo_root, rel_mcp)
         if os.path.isfile(mcp_path) and not os.path.islink(mcp_path):
-            with open(mcp_path, encoding="utf-8") as f:
-                txt = f.read()
+            try:
+                with open(mcp_path, encoding="utf-8", errors="ignore") as f:
+                    txt = f.read()
+            except OSError:
+                continue
             if BIDI_ZW_RE.search(txt):
                 findings.append(
                     {
@@ -172,7 +175,7 @@ def _check_python_test_ratchet(path: str) -> list[str]:
     return issues
 
 
-def cmd_verify(repo_root: str, hq_root: str) -> ToolResult:
+def check_frozen_and_ratchet(repo_root: str) -> ToolResult:
     state_dir = resolve_state_dir(repo_root)
     frozen_path = os.path.join(state_dir, ".frozen-tests.json")
     if os.path.exists(frozen_path):
@@ -184,7 +187,10 @@ def cmd_verify(repo_root: str, hq_root: str) -> ToolResult:
                 ok=False, error_code="SPEC_CONFLICT", data="Corrupt .frozen-tests.json"
             )
         for rel, expected_hash in frozen.items():
-            full = safe_rel_path(repo_root, rel)
+            try:
+                full = safe_rel_path(repo_root, rel)
+            except ValueError as exc:
+                return ToolResult(ok=False, error_code="SPEC_CONFLICT", data=str(exc))
             if not os.path.isfile(full) or sha256_file(full) != expected_hash:
                 return ToolResult(
                     ok=False,
@@ -192,11 +198,24 @@ def cmd_verify(repo_root: str, hq_root: str) -> ToolResult:
                     data=f"Frozen acceptance test modified or missing: {rel}",
                 )
 
-    status_lines = safe_git_cmd(repo_root, "status", "--porcelain").stdout.splitlines()
+    changed_files: set[str] = set()
+    for line in safe_git_cmd(repo_root, "status", "--porcelain").stdout.splitlines():
+        if len(line) > 3:
+            changed_files.add(line[3:].strip().strip('"').split(" -> ")[-1].strip('"'))
+    for line in safe_git_cmd(
+        repo_root, "diff", "--name-only", "HEAD~1..HEAD"
+    ).stdout.splitlines():
+        if line.strip():
+            changed_files.add(line.strip())
+
     ratchet_issues = []
-    for line in status_lines:
-        rel = line[3:].strip().split(" -> ")[-1]
-        if rel.endswith(".py") and ("test_" in rel or rel.startswith("tests/")):
+    for rel in sorted(changed_files):
+        fn = os.path.basename(rel)
+        if rel.endswith(".py") and (
+            fn.startswith("test_")
+            or fn.endswith("_test.py")
+            or rel.startswith(("tests/", "test/"))
+        ):
             try:
                 full = safe_rel_path(repo_root, rel)
                 if os.path.isfile(full):
@@ -207,15 +226,27 @@ def cmd_verify(repo_root: str, hq_root: str) -> ToolResult:
         return ToolResult(
             ok=False, error_code="TEST_THEATER_DETECTED", data=ratchet_issues
         )
+    return ToolResult(ok=True, data={"checked": len(changed_files)})
+
+
+def cmd_verify(repo_root: str, hq_root: str) -> ToolResult:
+    frz = check_frozen_and_ratchet(repo_root)
+    if not frz.ok:
+        return frz
 
     if os.path.abspath(repo_root) == os.path.abspath(hq_root):
-        r = subprocess.run(
-            ["python3", os.path.join(hq_root, "scripts/validate-hq.py")],
-            check=False,
-            text=True,
-            capture_output=True,
-            timeout=120,
-        )
+        try:
+            r = subprocess.run(
+                ["python3", os.path.join(hq_root, "scripts/validate-hq.py")],
+                check=False,
+                text=True,
+                capture_output=True,
+                timeout=120,
+            )
+        except subprocess.TimeoutExpired:
+            return ToolResult(
+                ok=False, error_code="VERIFY_TIMEOUT", data="validate-hq.py timed out"
+            )
         out, trunc = truncate_head_tail(r.stdout + r.stderr)
         return ToolResult(
             ok=r.returncode == 0,
@@ -225,12 +256,25 @@ def cmd_verify(repo_root: str, hq_root: str) -> ToolResult:
         )
 
     outputs = []
-    has_py_tests = any(
-        fn.startswith("test_") and fn.endswith(".py") or fn.endswith("_test.py")
-        for _, _, files in os.walk(repo_root)
-        for fn in files
-        if ".git" not in _ and ".worktrees" not in _
-    )
+    skip_dirs = {
+        ".git",
+        ".worktrees",
+        ".synap",
+        "node_modules",
+        ".venv",
+        "venv",
+        "__pycache__",
+    }
+    has_py_tests = False
+    for _, dirs, files in os.walk(repo_root):
+        dirs[:] = [d for d in dirs if d not in skip_dirs]
+        if any(
+            (fn.startswith("test_") and fn.endswith(".py")) or fn.endswith("_test.py")
+            for fn in files
+        ):
+            has_py_tests = True
+            break
+
     py_test_cmd = None
     if (
         os.path.exists(os.path.join(repo_root, "pyproject.toml"))
@@ -254,12 +298,21 @@ def cmd_verify(repo_root: str, hq_root: str) -> ToolResult:
                 "test_*.py",
             ]
 
+    has_npm_test = False
+    pkg_json = os.path.join(repo_root, "package.json")
+    if os.path.isfile(pkg_json):
+        try:
+            with open(pkg_json, encoding="utf-8") as pf:
+                has_npm_test = bool((json.load(pf).get("scripts") or {}).get("test"))
+        except (OSError, json.JSONDecodeError):
+            has_npm_test = False
+
     checks = []
     if py_test_cmd:
         checks.append((True, py_test_cmd))
     checks.extend(
         [
-            (os.path.exists(os.path.join(repo_root, "package.json")), ["npm", "test"]),
+            (has_npm_test, ["npm", "test"]),
             (
                 os.path.exists(os.path.join(repo_root, "go.mod")),
                 ["go", "test", "./..."],
@@ -273,14 +326,21 @@ def cmd_verify(repo_root: str, hq_root: str) -> ToolResult:
     )
     for cond, cmd in checks:
         if cond:
-            r = subprocess.run(
-                cmd,
-                cwd=repo_root,
-                check=False,
-                text=True,
-                capture_output=True,
-                timeout=120,
-            )
+            try:
+                r = subprocess.run(
+                    cmd,
+                    cwd=repo_root,
+                    check=False,
+                    text=True,
+                    capture_output=True,
+                    timeout=120,
+                )
+            except subprocess.TimeoutExpired:
+                return ToolResult(
+                    ok=False,
+                    error_code="VERIFY_TIMEOUT",
+                    data=f"{' '.join(cmd)} timed out",
+                )
             out, trunc = truncate_head_tail(r.stdout + r.stderr)
             outputs.append(
                 {
@@ -290,7 +350,9 @@ def cmd_verify(repo_root: str, hq_root: str) -> ToolResult:
                     "truncated": trunc,
                 }
             )
-            if r.returncode != 0:
+            if r.returncode != 0 and not (
+                cmd[0] == "pytest" and r.returncode == 5 and not has_py_tests
+            ):
                 return ToolResult(
                     ok=False, error_code="TESTS_FAILED", data=outputs, truncated=trunc
                 )

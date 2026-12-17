@@ -1,4 +1,4 @@
-"""Typed ToolResult, AssignmentContract, MessageEnvelope, truncation, redaction, and path helpers."""
+"""Typed ToolResult, single-source HERO_REGISTRY, AssignmentContract, MessageEnvelope, truncation, redaction, and path helpers."""
 
 import json
 import os
@@ -17,37 +17,119 @@ SECRET_PATTERNS = [
     ),
 ]
 
-VALID_HEROES = {
-    "fury",
-    "nick-fury",
-    "stark",
-    "iron-man",
-    "thor",
-    "loki",
-    "widow",
-    "black-widow",
-    "punisher",
-    "hulk",
-    "spiderman",
-    "spider-man",
-    "strange",
-    "doctor-strange",
-    "cap",
-    "captain-america",
-    "shuri",
-    "wanda",
-    "scarlet-witch",
-    "vision",
-    "xavier",
-    "professor-x",
-    "wong",
-    "daredevil",
-    "hawkeye",
-    "panther",
-    "black-panther",
-    "jarvis-lite",
+# Single-word canonical Hero registry matching .agents/*/agents/<name>.md
+HERO_REGISTRY: dict[str, dict[str, str]] = {
+    "fury": {
+        "desc": "Nick Fury (Leadership): CEO, strategist, and sole human interface.",
+        "tools": "Read, Grep, Glob, Bash",
+        "model": "sonnet",
+        "path": ".agents/leadership/agents/fury.md",
+    },
+    "stark": {
+        "desc": "Iron Man (Forge): Chief Architect for system design, context pipelines, and Jarvis-Lite.",
+        "tools": "Read, Grep, Glob, Bash",
+        "model": "sonnet",
+        "path": ".agents/forge/agents/stark.md",
+    },
+    "thor": {
+        "desc": "Thor (Forge): Lead Builder for TDD implementation, performance, and releases.",
+        "tools": "Read, Edit, Write, Grep, Glob, Bash",
+        "model": "sonnet",
+        "path": ".agents/forge/agents/thor.md",
+    },
+    "loki": {
+        "desc": "Loki (Chaos): Edge-case breaker hunting race conditions and failure modes.",
+        "tools": "Read, Grep, Glob",
+        "model": "sonnet",
+        "path": ".agents/chaos/agents/loki.md",
+    },
+    "widow": {
+        "desc": "Black Widow (Chaos): Security guardian for auth boundaries, secrets, and quarantine.",
+        "tools": "Read, Grep, Glob, Bash",
+        "model": "sonnet",
+        "path": ".agents/chaos/agents/widow.md",
+    },
+    "punisher": {
+        "desc": "Punisher (Chaos): Red-team gap hunter for CI/CD, APIs, hooks, and eval locks.",
+        "tools": "Read, Grep, Glob, Bash",
+        "model": "sonnet",
+        "path": ".agents/chaos/agents/punisher.md",
+    },
+    "hulk": {
+        "desc": "Hulk (Chaos): Human-only emergency specialist and Red-Green Smash TDD enforcer.",
+        "tools": "Read, Edit, Write, Grep, Glob, Bash",
+        "model": "sonnet",
+        "path": ".agents/chaos/agents/hulk.md",
+    },
+    "spiderman": {
+        "desc": "Spider-Man (Research): Tech and OSS scout for docs, repos, and benchmarks.",
+        "tools": "Read, Grep, Glob, WebSearch, WebFetch",
+        "model": "haiku",
+        "path": ".agents/research/agents/spiderman.md",
+    },
+    "strange": {
+        "desc": "Doctor Strange (Research): Primary-source fact-checker verifying claims.",
+        "tools": "Read, Grep, Glob, WebSearch, WebFetch",
+        "model": "sonnet",
+        "path": ".agents/research/agents/strange.md",
+    },
+    "cap": {
+        "desc": "Captain America (Product): Product lead turning prompts into frozen specs.",
+        "tools": "Read, Grep, Glob",
+        "model": "sonnet",
+        "path": ".agents/product/agents/cap.md",
+    },
+    "shuri": {
+        "desc": "Shuri (Design): UX architect mapping flows, edge states, and interaction clarity.",
+        "tools": "Read, Grep, Glob",
+        "model": "sonnet",
+        "path": ".agents/design/agents/shuri.md",
+    },
+    "wanda": {
+        "desc": "Scarlet Witch (Design): Design systems and WCAG AA accessibility specialist.",
+        "tools": "Read, Grep, Glob",
+        "model": "sonnet",
+        "path": ".agents/design/agents/wanda.md",
+    },
+    "vision": {
+        "desc": "Vision (Archive): Decision log, scorecard, and verification ledger keeper.",
+        "tools": "Read, Grep, Glob",
+        "model": "sonnet",
+        "path": ".agents/archive/agents/vision.md",
+    },
+    "xavier": {
+        "desc": "Professor X (Archive): CoALA 3-layer memory curator and AST staleness pruner.",
+        "tools": "Read, Grep, Glob",
+        "model": "sonnet",
+        "path": ".agents/archive/agents/xavier.md",
+    },
+    "wong": {
+        "desc": "Wong (Archive): Meeting minutes scribe, changelog, and runbook keeper.",
+        "tools": "Read, Grep, Glob",
+        "model": "haiku",
+        "path": ".agents/archive/agents/wong.md",
+    },
+    "daredevil": {
+        "desc": "Daredevil (Assurance): Fresh-context truth veto checking raw proof and diffs.",
+        "tools": "Read, Grep, Glob, Bash",
+        "model": "sonnet",
+        "path": ".agents/assurance/agents/daredevil.md",
+    },
+    "hawkeye": {
+        "desc": "Hawkeye (Assurance): Eval, test-assertion, and regression veto auditor.",
+        "tools": "Read, Grep, Glob, Bash",
+        "model": "sonnet",
+        "path": ".agents/assurance/agents/hawkeye.md",
+    },
+    "panther": {
+        "desc": "Black Panther (Assurance): Security and release veto blocking unsafe merges.",
+        "tools": "Read, Grep, Glob, Bash",
+        "model": "sonnet",
+        "path": ".agents/assurance/agents/panther.md",
+    },
 }
 
+VALID_HEROES = set(HERO_REGISTRY.keys()) | {"jarvis-lite"}
 VALID_MESSAGE_TYPES = {"ask", "answer", "handoff", "blocker", "disagree", "status"}
 
 

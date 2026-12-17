@@ -1,0 +1,11 @@
+{
+  "skills": [
+    {"id": "S01", "prompt": "Orchestrate a multi-Hero coding mission with parallel worktrees and independent review", "expected_skills": ["avengers-orchestrator"]},
+    {"id": "S02", "prompt": "Store CoALA SQLite repo memory, correct score decay, and AST prune stale entries", "expected_skills": ["coala-memory-ops"]},
+    {"id": "S03", "prompt": "Turn a messy feature request into runnable acceptance criteria and non-goals on board.md", "expected_skills": ["frozen-prd-spec"]},
+    {"id": "S04", "prompt": "Build an idiomatic Go and Rust service with error handling and go test / cargo test", "expected_skills": ["go-rust-craft"]},
+    {"id": "S05", "prompt": "Write strict TypeScript and Node.js API endpoint with schema validation and npm test", "expected_skills": ["typescript-node-craft"]},
+    {"id": "S06", "prompt": "Debug a flaky race condition with a minimal repro and root cause hypothesis", "expected_skills": ["systematic-debugging"]},
+    {"id": "S07", "prompt": "Compare tuning and held-out eval suites with SHA-256 tamper locks and cost tracking", "expected_skills": ["eval-regression-gates"]}
+  ]
+}

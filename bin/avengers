@@ -309,11 +309,15 @@ update_hq() {
   [ "${AVENGERS_NO_UPDATE:-0}" = "1" ] && return 0
   [ -d "$HQ_ROOT/.git" ] || return 0
   local branch
-  branch="$(git -C "$HQ_ROOT" branch --show-current 2>/dev/null || true)"
-  if [ "$branch" = "main" ] && [ -z "$(git -C "$HQ_ROOT" status --porcelain 2>/dev/null || true)" ]; then
-    if git -C "$HQ_ROOT" pull --ff-only --quiet origin main 2>/dev/null; then
+  branch="$(GIT_TERMINAL_PROMPT=0 git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$HQ_ROOT" branch --show-current 2>/dev/null || true)"
+  if [ "$branch" = "main" ] && [ -z "$(GIT_TERMINAL_PROMPT=0 git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$HQ_ROOT" status --porcelain 2>/dev/null || true)" ]; then
+    if GIT_TERMINAL_PROMPT=0 git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$HQ_ROOT" pull --ff-only --quiet origin main 2>/dev/null; then
       echo "Avengers HQ updated from origin/main ($(git -C "$HQ_ROOT" rev-parse --short HEAD))."
+    else
+      echo "Avengers HQ update skipped (offline or pull failed); using local copy." >&2
     fi
+  else
+    echo "Avengers HQ update skipped (not on clean main branch)." >&2
   fi
 }
 
@@ -462,13 +466,22 @@ cmd_detach() {
   fi
   if [ -d "$REPO_ROOT/.agents/skills" ]; then
     for link in "$REPO_ROOT/.agents/skills"/*; do
-      [ -L "$link" ] && rm "$link"
+      if [ -L "$link" ]; then
+        local target
+        target="$(readlink "$link" || true)"
+        case "$target" in
+          "$HQ_ROOT/"*) rm "$link" ;;
+        esac
+      fi
     done
     echo "Removed linked department weapons in .agents/skills/."
   fi
   if [ -d "$REPO_ROOT/.claude/agents" ]; then
-    rm -rf "$REPO_ROOT/.claude/agents"
-    echo "Removed .claude/agents/."
+    for hfile in fury stark thor loki widow punisher hulk spiderman strange cap shuri wanda vision xavier wong daredevil hawkeye panther; do
+      rm -f "$REPO_ROOT/.claude/agents/${hfile}.md"
+    done
+    rmdir "$REPO_ROOT/.claude/agents" 2>/dev/null || true
+    echo "Removed HQ Hero roster in .claude/agents/."
   fi
   detach_adapter "AGENTS.md"
   detach_adapter "CLAUDE.md"
@@ -518,7 +531,7 @@ case "$CMD" in
     shift
     python3 "$HQ_ROOT/scripts/hq-cli.py" "${REPO_ROOT:-$HQ_ROOT}" "$HQ_ROOT" wire "$@"
     ;;
-  board|inbox|spawn|gate|memory|merge|reap|skill|audit|de-slop|evolve|run|freeze-tests|meeting|mcp|crawl)
+  board|inbox|spawn|gate|memory|merge|reap|skill|audit|de-slop|evolve|run|freeze-tests|meeting|mcp|crawl|verify-claims)
     require_git_repo
     sub="$1"
     shift

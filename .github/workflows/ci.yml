@@ -11,16 +11,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Guard evals against PR tampering
+        if: github.event_name == 'pull_request'
+        run: |
+          CHANGED=$(git diff --name-only origin/${{ github.base_ref }}...HEAD -- evals/ scripts/run_eval_suite.py)
+          if [ -n "$CHANGED" ]; then
+            echo "Eval tampering blocked in PR: $CHANGED" >&2
+            exit 1
+          fi
       - name: Install ruff
         run: pip install ruff
-      - name: Lint & Validate HQ
+      - name: Lint, Validate HQ & Skill Audit
         run: |
           ruff check .
           python3 scripts/validate-hq.py
-      - name: Run v2 & Eval Suite (Anti-Tamper)
+          python3 scripts/hq-cli.py . . skill audit
+          python3 scripts/hq-cli.py . . skill eval --all
+      - name: Run v2 & Eval Suite
         run: |
           python3 scripts/test-hq-v2.py
           python3 scripts/run_eval_suite.py /tmp/ci_eval.json

@@ -9,8 +9,13 @@ import tomllib
 
 from .contracts import ToolResult, resolve_state_dir
 
+_SKILL_CACHE: dict[str, dict[str, str]] = {}
+
 
 def _discover_hq_skills(hq_root: str) -> dict[str, str]:
+    key = os.path.abspath(hq_root)
+    if key in _SKILL_CACHE:
+        return dict(_SKILL_CACHE[key])
     found = {}
     root_orch = os.path.join(hq_root, ".agents/skills/avengers-orchestrator")
     if os.path.isdir(root_orch):
@@ -26,6 +31,7 @@ def _discover_hq_skills(hq_root: str) -> dict[str, str]:
             full = os.path.join(sdir, sname)
             if os.path.isfile(os.path.join(full, "SKILL.md")):
                 found[sname] = full
+    _SKILL_CACHE[key] = dict(found)
     return found
 
 
@@ -92,6 +98,7 @@ def search_skills(
     query: str,
     hero: str = "fury",
     top_k: int = 3,
+    log: bool = True,
 ) -> ToolResult:
     """Mid-task skill search: ranks skills by query relevance and logs selection + reason."""
     catalog = _discover_hq_skills(hq_root)
@@ -112,22 +119,23 @@ def search_skills(
     selected = [p[1] for p in picks]
     reasons = {p[1]: f"matched={p[3]} score={p[0]}" for p in picks}
 
-    state_dir = resolve_state_dir(repo_root)
-    os.makedirs(state_dir, exist_ok=True)
-    log_p = os.path.join(state_dir, "skill_selections.jsonl")
-    with open(log_p, "a", encoding="utf-8") as f:
-        f.write(
-            json.dumps(
-                {
-                    "ts": round(time.time(), 3),
-                    "hero": hero,
-                    "query": query,
-                    "selected": selected,
-                    "reasons": reasons,
-                }
+    if log:
+        state_dir = resolve_state_dir(repo_root)
+        os.makedirs(state_dir, exist_ok=True)
+        log_p = os.path.join(state_dir, "skill_selections.jsonl")
+        with open(log_p, "a", encoding="utf-8") as f:
+            f.write(
+                json.dumps(
+                    {
+                        "ts": round(time.time(), 3),
+                        "hero": hero,
+                        "query": query,
+                        "selected": selected,
+                        "reasons": reasons,
+                    }
+                )
+                + "\n"
             )
-            + "\n"
-        )
     return ToolResult(
         ok=True,
         data={"query": query, "selected": selected, "reasons": reasons},
@@ -212,57 +220,68 @@ def skill_op(
         )
 
     if sub == "eval":
-        if not name or name not in catalog:
-            return ToolResult(ok=False, error_code="UNKNOWN_SKILL", data=name)
-        tasks_path = os.path.join(hq_root, "evals/tasks.json")
-        if not os.path.exists(tasks_path):
-            return ToolResult(
-                ok=True,
-                data={
-                    "skill": name,
-                    "min_uplift_pp": 5.0,
-                    "uplift_pp": 0.0,
-                    "recommend_keep": False,
-                },
-            )
-        with open(tasks_path, encoding="utf-8") as f:
-            suite = json.load(f)
-        all_t = suite.get("tuning", []) + suite.get("held_out", [])
-        relevant = [t for t in all_t if name in t.get("expected_skills", [])]
-        if not relevant:
-            return ToolResult(
-                ok=True,
-                data={
-                    "skill": name,
+        all_t = []
+        for ep in ("evals/tasks.json", "evals/skills.json"):
+            tp = os.path.join(hq_root, ep)
+            if os.path.exists(tp):
+                with open(tp, encoding="utf-8") as f:
+                    suite = json.load(f)
+                all_t.extend(
+                    suite.get("tuning", [])
+                    + suite.get("held_out", [])
+                    + suite.get("skills", [])
+                )
+
+        def _eval_one(sname: str) -> dict:
+            relevant = [t for t in all_t if sname in t.get("expected_skills", [])]
+            if not relevant:
+                return {
+                    "skill": sname,
                     "trials": 0,
                     "uplift_pp": 0.0,
                     "min_uplift_pp": 5.0,
                     "recommend_keep": False,
-                },
+                }
+            with_hits = sum(
+                1
+                for t in relevant
+                if sname
+                in (
+                    search_skills(
+                        repo_root, hq_root, t["prompt"], hero="eval", log=False
+                    ).data
+                    or {}
+                ).get("selected", [])
             )
-        with_hits = 0
-        without_hits = 0
-        for t in relevant:
-            res = search_skills(repo_root, hq_root, t["prompt"], hero="eval")
-            if name in (res.data or {}).get("selected", []):
-                with_hits += 1
-            # Baseline without skill description (name-only exact match)
-            if name.replace("-", " ") in t["prompt"].lower():
-                without_hits += 1
-        with_rate = round(100.0 * with_hits / len(relevant), 1)
-        without_rate = round(100.0 * without_hits / len(relevant), 1)
-        uplift = round(with_rate - without_rate, 1)
-        return ToolResult(
-            ok=True,
-            data={
-                "skill": name,
+            without_hits = sum(
+                1 for t in relevant if sname.replace("-", " ") in t["prompt"].lower()
+            )
+            with_rate = round(100.0 * with_hits / len(relevant), 1)
+            without_rate = round(100.0 * without_hits / len(relevant), 1)
+            uplift = round(with_rate - without_rate, 1)
+            return {
+                "skill": sname,
                 "trials": len(relevant),
                 "with_skill_rate": with_rate,
                 "without_skill_rate": without_rate,
                 "uplift_pp": uplift,
                 "min_uplift_pp": 5.0,
                 "recommend_keep": uplift >= 5.0,
-            },
-        )
+            }
+
+        if name == "--all":
+            results = [_eval_one(s) for s in sorted(catalog.keys())]
+            all_pass = all(r["recommend_keep"] for r in results)
+            return ToolResult(
+                ok=all_pass,
+                data={
+                    "results": results,
+                    "passed": sum(1 for r in results if r["recommend_keep"]),
+                    "total": len(results),
+                },
+            )
+        if not name or name not in catalog:
+            return ToolResult(ok=False, error_code="UNKNOWN_SKILL", data=name)
+        return ToolResult(ok=True, data=_eval_one(name))
 
     return ToolResult(ok=False, error_code="UNKNOWN_SUBCMD", data=sub)

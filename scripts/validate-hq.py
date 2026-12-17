@@ -49,7 +49,9 @@ REQUIRED_FILES = [
     ".agents/forge/skills/go-rust-craft/SKILL.md",
     ".agents/forge/skills/sql-database-craft/SKILL.md",
     ".agents/forge/skills/docker-ci-ops/SKILL.md",
+    ".agents/forge/skills/systematic-debugging/SKILL.md",
     ".agents/design/skills/frontend-react-next/SKILL.md",
+    ".agents/assurance/skills/eval-regression-gates/SKILL.md",
 ]
 
 EXECUTABLE_SCRIPTS = [
@@ -174,10 +176,10 @@ def check_e2e_cli(errors: list[str]) -> None:
             ".hq/constitution.md",
             ".claude/settings.local.json",
             ".gemini/settings.json",
-            ".claude/agents/nick-fury.md",
-            ".claude/agents/iron-man.md",
+            ".claude/agents/fury.md",
+            ".claude/agents/stark.md",
             ".claude/agents/hulk.md",
-            ".claude/agents/professor-x.md",
+            ".claude/agents/xavier.md",
             ".agents/skills/avengers-orchestrator/SKILL.md",
             ".agents/skills/tdd-synap-build/SKILL.md",
             ".agents/skills/assurance-veto-gate/SKILL.md",

@@ -3,6 +3,7 @@
 import fcntl
 import json
 import os
+import re
 import select
 import shlex
 import shutil
@@ -104,6 +105,8 @@ def spawn_worker(
     assignment: dict | None = None,
     require_contract: bool = False,
 ) -> ToolResult:
+    if not re.match(r"^[A-Za-z0-9._-]+$", task_id):
+        return ToolResult(ok=False, error_code="INVALID_TASK_ID", data=task_id)
     if require_contract or assignment is not None:
         ok_c, errs = validate_assignment(assignment or {})
         if not ok_c:
@@ -299,18 +302,23 @@ def reap_workers(repo_root: str) -> ToolResult:
         for tid, info in list(leases["workers"].items()):
             pid = info.get("pid")
             alive = False
-            if pid:
+            if pid and info.get("status") != "failed":
                 try:
                     os.kill(pid, 0)
                     alive = True
-                except (ProcessLookupError, PermissionError):
+                except ProcessLookupError:
                     alive = False
+                except PermissionError:
+                    alive = True
             if not alive and info.get("status") in {"running", "failed"}:
                 info["retries"] = info.get("retries", 0) + 1
                 if info["retries"] > 2:
                     wt_dir = info.get("worktree")
                     if wt_dir and os.path.isdir(wt_dir):
                         shutil.rmtree(wt_dir, ignore_errors=True)
+                    branch = info.get("branch")
+                    if branch:
+                        safe_git_cmd(repo_root, "branch", "-D", branch)
                     leases["dead_letter"][tid] = info
                     del leases["workers"][tid]
                     reaped.append({"task_id": tid, "action": "dead_letter"})

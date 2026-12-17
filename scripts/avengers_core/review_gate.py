@@ -1,13 +1,16 @@
-"""Independent fresh-context Hero Review Gate (`daredevil`, `hawkeye`, `black-panther`)."""
+"""Independent fresh-context Hero Review Gate (`daredevil`, `hawkeye`, `panther`)."""
 
 import json
 import os
+import re
+import shlex
+import subprocess
 
 from .board_cas import send_typed_message
 from .contracts import ToolResult, resolve_state_dir
 from .deslop import run_deslop
 from .quarantine import safe_git_cmd
-from .security_verify import cmd_audit, cmd_verify
+from .security_verify import check_frozen_and_ratchet, cmd_audit, cmd_verify
 
 
 def run_independent_review(
@@ -18,8 +21,12 @@ def run_independent_review(
     reviewer_hero: str = "daredevil",
     target_dir: str | None = None,
     checker_cmd: str | None = None,
+    write_globs: list[str] | None = None,
+    base_ref: str = "HEAD~1",
 ) -> ToolResult:
     """Run fresh-context independent review (reviewer != implementer) and write SHA-bound receipt."""
+    if not re.match(r"^[A-Za-z0-9._-]+$", task_id):
+        return ToolResult(ok=False, error_code="INVALID_TASK_ID", data=task_id)
     if reviewer_hero.lower() == impl_hero.lower():
         return ToolResult(
             ok=False,
@@ -32,24 +39,45 @@ def run_independent_review(
     blocking: list[str] = []
     proof: list[str] = []
 
-    if checker_cmd:
-        import shlex
-        import subprocess
+    dirty = safe_git_cmd(work_dir, "status", "--porcelain").stdout.strip()
+    if dirty:
+        blocking.append(f"Dirty working tree during review: {dirty[:120]}")
 
-        chk = subprocess.run(
-            shlex.split(checker_cmd),
-            cwd=work_dir,
-            check=False,
-            text=True,
-            capture_output=True,
-            timeout=120,
-        )
-        if chk.returncode != 0:
-            blocking.append(
-                f"checker_cmd failed (rc={chk.returncode}): {(chk.stdout + chk.stderr)[:300]}"
-            )
+    if write_globs:
+        from .mission import enforce_write_globs
+
+        ok_g, viol = enforce_write_globs(work_dir, base_ref, write_globs)
+        if not ok_g:
+            blocking.append(f"Write glob violation: {viol}")
         else:
-            proof.append("checker_cmd rc=0")
+            proof.append("write_globs rc=0")
+
+    frz = check_frozen_and_ratchet(work_dir)
+    if not frz.ok:
+        blocking.append(
+            f"frozen/ratchet failed ({frz.error_code}): {str(frz.data)[:250]}"
+        )
+    else:
+        proof.append("frozen_ratchet rc=0")
+
+    if checker_cmd:
+        try:
+            chk = subprocess.run(
+                shlex.split(checker_cmd),
+                cwd=work_dir,
+                check=False,
+                text=True,
+                capture_output=True,
+                timeout=120,
+            )
+            if chk.returncode != 0:
+                blocking.append(
+                    f"checker_cmd failed (rc={chk.returncode}): {(chk.stdout + chk.stderr)[:300]}"
+                )
+            else:
+                proof.append("checker_cmd rc=0")
+        except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+            blocking.append(f"checker_cmd error: {exc}")
     else:
         ver = cmd_verify(work_dir, hq_root)
         if not ver.ok:
