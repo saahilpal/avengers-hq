@@ -13,7 +13,7 @@ Mid-edit draft exploration.
 
 ## Steps
 1. Read target state/files before acting.
-2. Run: `bin/team verify && bin/team ratchet`
+2. Run: `bin/frank verify && bin/frank ratchet`
 3. Verify output before reporting.
 
 ## Typical AI Mistakes

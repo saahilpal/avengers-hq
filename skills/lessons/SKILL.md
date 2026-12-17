@@ -13,7 +13,7 @@ No failure occurred.
 
 ## Steps
 1. Read target state/files before acting.
-2. Run: `bin/team lesson add engineering "<rule>"`
+2. Run: `bin/frank lesson add engineering "<rule>"`
 3. Verify output before reporting.
 
 ## Typical AI Mistakes

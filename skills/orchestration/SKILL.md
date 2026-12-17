@@ -13,7 +13,7 @@ Single-line read-only question.
 
 ## Steps
 1. Read target state/files before acting.
-2. Run: `bin/team run "<job>"`
+2. Run: `bin/frank run "<job>"`
 3. Verify output before reporting.
 
 ## Typical AI Mistakes

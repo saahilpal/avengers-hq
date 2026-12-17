@@ -13,7 +13,7 @@ Unrequested doc bloat.
 
 ## Steps
 1. Read target state/files before acting.
-2. Run: `bin/team doctor && wc -l README.md`
+2. Run: `bin/frank doctor && wc -l README.md`
 3. Verify output before reporting.
 
 ## Typical AI Mistakes

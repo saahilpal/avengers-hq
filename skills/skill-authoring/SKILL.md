@@ -13,11 +13,11 @@ Normal coding tasks.
 
 ## Steps
 1. Read target state/files before acting.
-2. Run: `bin/team skill audit`
+2. Run: `bin/frank skill audit`
 3. Verify output before reporting.
 
 ## Typical AI Mistakes
 - Exceeding 100 lines or omitting When Not to Use.
 
 ## Check
-bin/team skill audit passes with 0 issues.
+bin/frank skill audit passes with 0 issues.

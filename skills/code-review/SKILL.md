@@ -13,7 +13,7 @@ Implementer reviewing own code.
 
 ## Steps
 1. Read target state/files before acting.
-2. Run: `git diff HEAD~1..HEAD && bin/team verify`
+2. Run: `git diff HEAD~1..HEAD && bin/frank verify`
 3. Verify output before reporting.
 
 ## Typical AI Mistakes

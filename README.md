@@ -1,4 +1,4 @@
-# Lean Engineering Team Harness (`team`)
+# workrig (`frank` CLI)
 
 > **One plain-language job in -> 11 neutral departments -> verified receipt out.**
 > Python 3.11+ stdlib (~1,484 lines shipped across core, CLI, hook, and evals). Zero external core dependencies. Zero roleplay.
@@ -7,16 +7,16 @@
 
 ```bash
 # 1. Install hooks & exclude state cleanly (zero git status pollution)
-./bin/team install
+./bin/frank install
 
 # 2. Prove environment & live hook canaries (Claude, Codex, Antigravity)
-./bin/team doctor
+./bin/frank doctor
 
 # 3. Run a job headlessly (local Ollama qwen2.5:3b or claude/codex/agy)
-./bin/team run --llm "Add multiply(a, b) to app.py and unit test"
+./bin/frank run --llm "Add multiply(a, b) to app.py and unit test"
 
 # 4. Uninstall hooks cleanly anytime (preserves .team_state/)
-./bin/team uninstall
+./bin/frank uninstall
 ```
 
 ## Architecture & 11 Departments

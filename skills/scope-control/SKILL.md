@@ -20,4 +20,4 @@ Unrestricted greenfield prototype.
 - Editing neighboring files or refactoring unasked code.
 
 ## Check
-bin/team ratchet returns ok=true.
+bin/frank ratchet returns ok=true.

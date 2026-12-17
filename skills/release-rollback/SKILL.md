@@ -13,7 +13,7 @@ Draft exploration.
 
 ## Steps
 1. Read target state/files before acting.
-2. Run: `bin/team uninstall && git status --short`
+2. Run: `bin/frank uninstall && git status --short`
 3. Verify output before reporting.
 
 ## Typical AI Mistakes

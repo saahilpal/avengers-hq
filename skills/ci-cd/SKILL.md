@@ -13,7 +13,7 @@ Purely local doc edits.
 
 ## Steps
 1. Read target state/files before acting.
-2. Run: `ruff check . && bin/team doctor`
+2. Run: `ruff check . && bin/frank doctor`
 3. Verify output before reporting.
 
 ## Typical AI Mistakes

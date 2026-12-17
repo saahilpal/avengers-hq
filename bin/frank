@@ -40,13 +40,13 @@ EOF
   }
 }
 EOF
-  echo "Installed lean team harness in $REPO_ROOT (zero git status pollution)."
+  echo "Installed workrig (frank) in $REPO_ROOT (zero git status pollution)."
 }
 
 cmd_uninstall() {
   rm -f "$REPO_ROOT/.claude/settings.local.json" "$REPO_ROOT/.codex/hooks.json" "$REPO_ROOT/.agents/hooks.json"
   rm -rf "$REPO_ROOT/.worktrees"
-  echo "Uninstalled team harness hooks from $REPO_ROOT (.team_state/ preserved)."
+  echo "Uninstalled workrig (frank) hooks from $REPO_ROOT (.team_state/ preserved)."
 }
 
 SUB="${1:-doctor}"
@@ -57,6 +57,6 @@ case "$SUB" in
   doctor|audit|verify|ratchet|freeze-tests|skill|lesson|run)
     exec python3 "$TEAM_ROOT/scripts/team_cli.py" "$REPO_ROOT" "$TEAM_ROOT" "$SUB" "$@" ;;
   *)
-    echo "Usage: team {install|uninstall|run|doctor|audit|verify|ratchet|freeze-tests|skill|lesson}" >&2
+    echo "Usage: frank {install|uninstall|run|doctor|audit|verify|ratchet|freeze-tests|skill|lesson}" >&2
     exit 1 ;;
 esac

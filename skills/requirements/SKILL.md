@@ -13,7 +13,7 @@ Exact single-file bugfix with clear test.
 
 ## Steps
 1. Read target state/files before acting.
-2. Run: `bin/team freeze-tests tests/test_app.py`
+2. Run: `bin/frank freeze-tests tests/test_app.py`
 3. Verify output before reporting.
 
 ## Typical AI Mistakes

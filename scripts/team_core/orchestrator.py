@@ -99,7 +99,7 @@ def run_job(
         "goal": prompt,
         "context": f"Departments: {routing['departments']}",
         "constraints": c_list,
-        "done_check": "team verify && team audit",
+        "done_check": "frank verify && frank audit",
         "owned_files": ["*"],
         "tools": ["str_replace", "read_file", "run_cmd"],
         "skills": skills or ["tdd-worktree"],

@@ -51,7 +51,7 @@ class LeanHarnessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             _init_temp_repo(tmp)
             ins = subprocess.run(
-                [os.path.join(TEAM_ROOT, "bin/team"), "install"],
+                [os.path.join(TEAM_ROOT, "bin/frank"), "install"],
                 cwd=tmp,
                 check=False,
                 text=True,
@@ -71,7 +71,7 @@ class LeanHarnessTests(unittest.TestCase):
             for k, v in doc.data["canaries"].items():
                 self.assertEqual(v, "ENFORCED", f"{k} not enforced")
             un = subprocess.run(
-                [os.path.join(TEAM_ROOT, "bin/team"), "uninstall"],
+                [os.path.join(TEAM_ROOT, "bin/frank"), "uninstall"],
                 cwd=tmp,
                 check=False,
                 text=True,

@@ -1,16 +1,16 @@
 {
-  "name": "team-harness",
+  "name": "workrig",
   "version": "2.0.0",
-  "description": "Lean Python 3.11+ stdlib multi-department AI engineering harness for Claude Code, Codex CLI, Antigravity, and headless runs.",
+  "description": "workrig (frank CLI): Lean Python 3.11+ stdlib multi-department AI engineering harness for Claude Code, Codex CLI, Antigravity, and headless runs.",
   "license": "MIT",
   "bin": {
-    "team": "./bin/team"
+    "frank": "./bin/frank"
   },
   "files": [
     "AGENTS.md",
     "README.md",
     "install.sh",
-    "bin/team",
+    "bin/frank",
     "hooks/safety_hook.py",
     "scripts/",
     "departments/",

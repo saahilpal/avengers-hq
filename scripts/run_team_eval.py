@@ -42,7 +42,7 @@ def _init_repo(tmp: str) -> None:
         ["git", "commit", "-m", "init"], cwd=tmp, check=True, capture_output=True
     )
     subprocess.run(
-        [os.path.join(TEAM_ROOT, "bin/team"), "install"],
+        [os.path.join(TEAM_ROOT, "bin/frank"), "install"],
         cwd=tmp,
         check=True,
         capture_output=True,

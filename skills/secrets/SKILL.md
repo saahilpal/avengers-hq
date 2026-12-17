@@ -13,7 +13,7 @@ Never skip.
 
 ## Steps
 1. Read target state/files before acting.
-2. Run: `bin/team audit`
+2. Run: `bin/frank audit`
 3. Verify output before reporting.
 
 ## Typical AI Mistakes
