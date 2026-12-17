@@ -25,7 +25,7 @@ from .worker import resolve_runner, run_worker_in_worktree
 
 def run_job(
     repo_root: str,
-    hq_root: str,
+    team_root: str,
     prompt: str,
     constraints: list[str] | None = None,
     resume_id: str | None = None,
@@ -56,7 +56,7 @@ def run_job(
 
     # 2. Size & 3. Plan
     routing = route_job(prompt)
-    skills = select_skills(repo_root, hq_root, prompt, top_k=3)
+    skills = select_skills(repo_root, team_root, prompt, top_k=3)
     if "SIZED" not in done_stages:
         append_event(
             repo_root,
@@ -119,7 +119,7 @@ def run_job(
             next_action="Start Ollama or install claude/codex/agy CLI",
         )
 
-    skills_ctx = load_skill_bodies(hq_root, assignment["skills"])
+    skills_ctx = load_skill_bodies(team_root, assignment["skills"])
     wk = run_worker_in_worktree(
         repo_root,
         assignment["task_id"],

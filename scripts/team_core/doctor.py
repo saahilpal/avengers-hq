@@ -27,8 +27,8 @@ def _canary_hook(hook_py: str, payload: dict, env_harness: str) -> tuple[bool, s
     return ok, "ENFORCED" if ok else "NOT ENFORCED"
 
 
-def run_doctor(repo_root: str, hq_root: str) -> ToolResult:
-    hook_py = os.path.join(hq_root, "hooks/safety_hook.py")
+def run_doctor(repo_root: str, team_root: str) -> ToolResult:
+    hook_py = os.path.join(team_root, "hooks/safety_hook.py")
     bins = {
         b: bool(shutil.which(b))
         for b in ("python3", "git", "ruff", "claude", "codex", "agy", "ollama")

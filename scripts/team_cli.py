@@ -4,8 +4,8 @@
 import os
 import sys
 
-HQ_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(HQ_ROOT, "scripts"))
+TEAM_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(TEAM_ROOT, "scripts"))
 
 from team_core.contracts import ToolResult
 from team_core.doctor import run_doctor
@@ -28,12 +28,13 @@ def _emit(res: ToolResult) -> int:
 def main() -> int:
     if len(sys.argv) < 4:
         print(
-            "Usage: team_cli.py <repo_root> <hq_root> <cmd> [args...]", file=sys.stderr
+            "Usage: team_cli.py <repo_root> <team_root> <cmd> [args...]",
+            file=sys.stderr,
         )
         return 1
-    repo, hq, cmd, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+    repo, team_root, cmd, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
     if cmd == "doctor":
-        return _emit(run_doctor(repo, hq))
+        return _emit(run_doctor(repo, team_root))
     if cmd == "audit":
         return _emit(run_audit(repo))
     if cmd == "verify":
@@ -47,16 +48,18 @@ def main() -> int:
     if cmd == "skill":
         sub = args[0] if args else "index"
         if sub == "index":
-            return _emit(ToolResult(ok=True, data=get_startup_index(hq)))
+            return _emit(ToolResult(ok=True, data=get_startup_index(team_root)))
         if sub == "search":
             return _emit(
-                ToolResult(ok=True, data=select_skills(repo, hq, " ".join(args[1:])))
+                ToolResult(
+                    ok=True, data=select_skills(repo, team_root, " ".join(args[1:]))
+                )
             )
         if sub == "audit":
-            idx = get_startup_index(hq)
+            idx = get_startup_index(team_root)
             issues = []
             for s, d in idx.items():
-                p = os.path.join(hq, "skills", s, "SKILL.md")
+                p = os.path.join(team_root, "skills", s, "SKILL.md")
                 with open(p, encoding="utf-8") as sf:
                     lines = sf.read().splitlines()
                 if len(lines) > 100 or not d:
@@ -79,7 +82,7 @@ def main() -> int:
                     ok=False, error_code="INVALID_ARGS", next_action='team run "<job>"'
                 )
             )
-        return _emit(run_job(repo, hq, " ".join(clean), prefer_llm=prefer_llm))
+        return _emit(run_job(repo, team_root, " ".join(clean), prefer_llm=prefer_llm))
     return _emit(ToolResult(ok=False, error_code="UNKNOWN_CMD", data=cmd))
 
 

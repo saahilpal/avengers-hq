@@ -8,12 +8,12 @@ from contextlib import closing
 from .contracts import DEPARTMENTS, resolve_state_dir
 
 
-def _skills_root(hq_root: str) -> str:
-    return os.path.join(hq_root, "skills")
+def _skills_root(team_root: str) -> str:
+    return os.path.join(team_root, "skills")
 
 
-def discover_skills(hq_root: str) -> dict[str, dict[str, str]]:
-    root = _skills_root(hq_root)
+def discover_skills(team_root: str) -> dict[str, dict[str, str]]:
+    root = _skills_root(team_root)
     catalog: dict[str, dict[str, str]] = {}
     if not os.path.isdir(root):
         return catalog
@@ -34,16 +34,16 @@ def discover_skills(hq_root: str) -> dict[str, dict[str, str]]:
     return catalog
 
 
-def get_startup_index(hq_root: str) -> dict[str, str]:
+def get_startup_index(team_root: str) -> dict[str, str]:
     """Startup view: ONLY skill names and 1-line descriptions."""
-    return {k: v["desc"] for k, v in discover_skills(hq_root).items()}
+    return {k: v["desc"] for k, v in discover_skills(team_root).items()}
 
 
 def load_skill_bodies(
-    hq_root: str, skill_names: list[str], max_chars_each: int = 1200
+    team_root: str, skill_names: list[str], max_chars_each: int = 1200
 ) -> str:
     """Load ONLY the selected <=3 SKILL.md files on demand for worker execution."""
-    cat = discover_skills(hq_root)
+    cat = discover_skills(team_root)
     parts: list[str] = []
     for sname in skill_names[:3]:
         info = cat.get(sname)
@@ -55,9 +55,9 @@ def load_skill_bodies(
 
 
 def select_skills(
-    repo_root: str, hq_root: str, query: str, top_k: int = 3
+    repo_root: str, team_root: str, query: str, top_k: int = 3
 ) -> list[str]:
-    cat = discover_skills(hq_root)
+    cat = discover_skills(team_root)
     if not cat:
         return []
     sdir = resolve_state_dir(repo_root)

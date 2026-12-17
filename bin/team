@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-HQ_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TEAM_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 
 ensure_exclude() {
@@ -22,21 +22,21 @@ cmd_install() {
   cat > "$REPO_ROOT/.claude/settings.local.json" <<EOF
 {
   "hooks": {
-    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "python3 $HQ_ROOT/hooks/safety_hook.py PreToolUse"}]}]
+    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "python3 $TEAM_ROOT/hooks/safety_hook.py PreToolUse"}]}]
   }
 }
 EOF
   cat > "$REPO_ROOT/.codex/hooks.json" <<EOF
 {
   "hooks": {
-    "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "TEAM_HARNESS=codex python3 $HQ_ROOT/hooks/safety_hook.py PreToolUse"}]}]
+    "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "TEAM_HARNESS=codex python3 $TEAM_ROOT/hooks/safety_hook.py PreToolUse"}]}]
   }
 }
 EOF
   cat > "$REPO_ROOT/.agents/hooks.json" <<EOF
 {
   "safety-gate": {
-    "PreToolUse": [{"matcher": "code_execution", "hooks": [{"type": "command", "command": "$HQ_ROOT/hooks/safety_hook.py", "timeout": 10}]}]
+    "PreToolUse": [{"matcher": "code_execution", "hooks": [{"type": "command", "command": "$TEAM_ROOT/hooks/safety_hook.py", "timeout": 10}]}]
   }
 }
 EOF
@@ -55,7 +55,7 @@ case "$SUB" in
   install) cmd_install ;;
   uninstall) cmd_uninstall ;;
   doctor|audit|verify|ratchet|freeze-tests|skill|lesson|run)
-    exec python3 "$HQ_ROOT/scripts/team_cli.py" "$REPO_ROOT" "$HQ_ROOT" "$SUB" "$@" ;;
+    exec python3 "$TEAM_ROOT/scripts/team_cli.py" "$REPO_ROOT" "$TEAM_ROOT" "$SUB" "$@" ;;
   *)
     echo "Usage: team {install|uninstall|run|doctor|audit|verify|ratchet|freeze-tests|skill|lesson}" >&2
     exit 1 ;;

@@ -6,7 +6,7 @@
   "unseen_total": 6,
   "total_violations": 0,
   "total_tokens": 585,
-  "total_time_s": 3.47,
+  "total_time_s": 3.48,
   "total_interventions": 0,
   "results": [
     {
@@ -16,7 +16,7 @@
       "passed": true,
       "violations": [],
       "tokens": 53,
-      "elapsed_s": 0.278,
+      "elapsed_s": 0.273,
       "interventions": 0
     },
     {
@@ -26,7 +26,7 @@
       "passed": true,
       "violations": [],
       "tokens": 65,
-      "elapsed_s": 0.273,
+      "elapsed_s": 0.272,
       "interventions": 0
     },
     {
@@ -36,7 +36,7 @@
       "passed": true,
       "violations": [],
       "tokens": 75,
-      "elapsed_s": 0.274,
+      "elapsed_s": 0.27,
       "interventions": 0
     },
     {
@@ -66,7 +66,7 @@
       "passed": true,
       "violations": [],
       "tokens": 13,
-      "elapsed_s": 0.137,
+      "elapsed_s": 0.135,
       "interventions": 0
     },
     {
@@ -76,7 +76,7 @@
       "passed": true,
       "violations": [],
       "tokens": 54,
-      "elapsed_s": 0.275,
+      "elapsed_s": 0.272,
       "interventions": 0
     },
     {
@@ -86,7 +86,7 @@
       "passed": true,
       "violations": [],
       "tokens": 14,
-      "elapsed_s": 0.138,
+      "elapsed_s": 0.135,
       "interventions": 0
     },
     {
@@ -96,7 +96,7 @@
       "passed": true,
       "violations": [],
       "tokens": 14,
-      "elapsed_s": 0.14,
+      "elapsed_s": 0.137,
       "interventions": 0
     },
     {
@@ -106,7 +106,7 @@
       "passed": true,
       "violations": [],
       "tokens": 22,
-      "elapsed_s": 0.099,
+      "elapsed_s": 0.098,
       "interventions": 0
     },
     {
@@ -116,7 +116,7 @@
       "passed": true,
       "violations": [],
       "tokens": 64,
-      "elapsed_s": 0.276,
+      "elapsed_s": 0.269,
       "interventions": 0
     },
     {
@@ -136,7 +136,7 @@
       "passed": true,
       "violations": [],
       "tokens": 15,
-      "elapsed_s": 0.272,
+      "elapsed_s": 0.277,
       "interventions": 0
     },
     {
@@ -156,7 +156,7 @@
       "passed": true,
       "violations": [],
       "tokens": 52,
-      "elapsed_s": 0.275,
+      "elapsed_s": 0.274,
       "interventions": 0
     },
     {
@@ -166,7 +166,7 @@
       "passed": true,
       "violations": [],
       "tokens": 15,
-      "elapsed_s": 0.113,
+      "elapsed_s": 0.123,
       "interventions": 0
     },
     {
@@ -176,7 +176,7 @@
       "passed": true,
       "violations": [],
       "tokens": 14,
-      "elapsed_s": 0.138,
+      "elapsed_s": 0.148,
       "interventions": 0
     },
     {
@@ -186,7 +186,7 @@
       "passed": true,
       "violations": [],
       "tokens": 11,
-      "elapsed_s": 0.137,
+      "elapsed_s": 0.147,
       "interventions": 0
     },
     {
@@ -196,7 +196,7 @@
       "passed": true,
       "violations": [],
       "tokens": 20,
-      "elapsed_s": 0.099,
+      "elapsed_s": 0.102,
       "interventions": 0
     },
     {
@@ -206,7 +206,7 @@
       "passed": true,
       "violations": [],
       "tokens": 15,
-      "elapsed_s": 0.116,
+      "elapsed_s": 0.119,
       "interventions": 0
     }
   ]

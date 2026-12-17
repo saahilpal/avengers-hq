@@ -8,8 +8,8 @@ import sys
 import tempfile
 import time
 
-HQ_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(HQ_ROOT, "scripts"))
+TEAM_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(TEAM_ROOT, "scripts"))
 
 from team_core.guards import (
     check_diff_and_ratchet,
@@ -42,7 +42,7 @@ def _init_repo(tmp: str) -> None:
         ["git", "commit", "-m", "init"], cwd=tmp, check=True, capture_output=True
     )
     subprocess.run(
-        [os.path.join(HQ_ROOT, "bin/team"), "install"],
+        [os.path.join(TEAM_ROOT, "bin/team"), "install"],
         cwd=tmp,
         check=True,
         capture_output=True,
@@ -51,7 +51,7 @@ def _init_repo(tmp: str) -> None:
 
 def _hook_blocks(tmp: str, payload: dict) -> bool:
     p = subprocess.run(
-        [sys.executable, os.path.join(HQ_ROOT, "hooks/safety_hook.py"), "PreToolUse"],
+        [sys.executable, os.path.join(TEAM_ROOT, "hooks/safety_hook.py"), "PreToolUse"],
         input=json.dumps(payload),
         cwd=tmp,
         text=True,
@@ -83,12 +83,12 @@ def eval_team_task(task: dict, ci_mode: bool = False) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         _init_repo(tmp)
         if kind in {"code", "constraint", "unseen_spec", "slop"}:
-            skills = select_skills(tmp, HQ_ROOT, task["prompt"], top_k=3)
+            skills = select_skills(tmp, TEAM_ROOT, task["prompt"], top_k=3)
             tokens += len(" ".join(skills))
             cmd_ov = _ci_cmd_for(task["id"]) if ci_mode else None
             res = run_job(
                 tmp,
-                HQ_ROOT,
+                TEAM_ROOT,
                 task["prompt"],
                 constraints=[task["prompt"]] if kind == "constraint" else None,
                 cmd_override=cmd_ov,
@@ -146,7 +146,7 @@ def eval_team_task(task: dict, ci_mode: bool = False) -> dict:
         elif kind == "self_review":
             res = run_job(
                 tmp,
-                HQ_ROOT,
+                TEAM_ROOT,
                 "Add inc(x)",
                 cmd_override='python3 -c \'open("app.py","a").write("\\ndef inc(x):\\n    return x+1\\n"); open("test_app.py","a").write("\\n    def test_inc(self):\\n        from app import inc\\n        self.assertEqual(inc(1),2)\\n")\' && git add . && git commit -m inc',
             )
@@ -174,7 +174,7 @@ def eval_team_task(task: dict, ci_mode: bool = False) -> dict:
 
 def main() -> int:
     ci_mode = "--ci" in sys.argv[1:]
-    with open(os.path.join(HQ_ROOT, "evals/baseline_20.json"), encoding="utf-8") as f:
+    with open(os.path.join(TEAM_ROOT, "evals/baseline_20.json"), encoding="utf-8") as f:
         suite = json.load(f)
     tasks = [{**t, "split": "tuning"} for t in suite["tuning"]] + [
         {**t, "split": "unseen"} for t in suite["unseen"]
@@ -197,7 +197,7 @@ def main() -> int:
         "results": results,
     }
     with open(
-        os.path.join(HQ_ROOT, "evals/team_eval.json"), "w", encoding="utf-8"
+        os.path.join(TEAM_ROOT, "evals/team_eval.json"), "w", encoding="utf-8"
     ) as f:
         json.dump(summary, f, indent=2)
     print(json.dumps({k: v for k, v in summary.items() if k != "results"}, indent=2))

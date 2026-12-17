@@ -6,8 +6,8 @@ import os
 import re
 import sys
 
-HQ_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(HQ_ROOT, "scripts"))
+TEAM_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(TEAM_ROOT, "scripts"))
 
 from team_core.contracts import resolve_state_dir
 from team_core.guards import safe_git_cmd, safe_rel_path

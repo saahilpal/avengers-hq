@@ -7,8 +7,8 @@ import sys
 import tempfile
 import unittest
 
-HQ_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(HQ_ROOT, "scripts"))
+TEAM_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(TEAM_ROOT, "scripts"))
 
 from team_core.contracts import redact_secrets, validate_assignment
 from team_core.doctor import run_doctor
@@ -51,7 +51,7 @@ class LeanHarnessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             _init_temp_repo(tmp)
             ins = subprocess.run(
-                [os.path.join(HQ_ROOT, "bin/team"), "install"],
+                [os.path.join(TEAM_ROOT, "bin/team"), "install"],
                 cwd=tmp,
                 check=False,
                 text=True,
@@ -66,12 +66,12 @@ class LeanHarnessTests(unittest.TestCase):
                 capture_output=True,
             )
             self.assertEqual(st1.stdout.strip(), "")
-            doc = run_doctor(tmp, HQ_ROOT)
+            doc = run_doctor(tmp, TEAM_ROOT)
             self.assertTrue(doc.ok, doc.data)
             for k, v in doc.data["canaries"].items():
                 self.assertEqual(v, "ENFORCED", f"{k} not enforced")
             un = subprocess.run(
-                [os.path.join(HQ_ROOT, "bin/team"), "uninstall"],
+                [os.path.join(TEAM_ROOT, "bin/team"), "uninstall"],
                 cwd=tmp,
                 check=False,
                 text=True,
@@ -144,7 +144,7 @@ class LeanHarnessTests(unittest.TestCase):
             self.assertEqual(len(evts), 1)
             # Headless run_job end-to-end
             cmd = 'python3 -c \'open("app.py","a").write("\\ndef mul(a, b):\\n    return a*b\\n"); open("test_app.py","a").write("\\n    def test_mul(self):\\n        from app import mul\\n        self.assertEqual(mul(3,4),12)\\n")\' && git add . && git commit -m mul'
-            res = run_job(tmp, HQ_ROOT, "Add mul(a, b) and test", cmd_override=cmd)
+            res = run_job(tmp, TEAM_ROOT, "Add mul(a, b) and test", cmd_override=cmd)
             self.assertTrue(res.ok, res.data)
             self.assertTrue(verify_code(tmp).ok)
             # str_replace & paginated_read
@@ -160,12 +160,14 @@ class LeanHarnessTests(unittest.TestCase):
 
             picks = select_skills(
                 tmp,
-                HQ_ROOT,
+                TEAM_ROOT,
                 "Build hybrid BM25 RAG with rerank and RAGAS evals",
                 top_k=3,
             )
             self.assertIn("rag-and-evals", picks)
-            self.assertIn("## Skill: rag-and-evals", load_skill_bodies(HQ_ROOT, picks))
+            self.assertIn(
+                "## Skill: rag-and-evals", load_skill_bodies(TEAM_ROOT, picks)
+            )
 
 
 if __name__ == "__main__":
