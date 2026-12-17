@@ -1,14 +1,16 @@
 """MCP & Tool Registry: inventory, health check, on-demand schema loading, role filtering, and retry/backoff/fallback."""
 
+import hashlib
 import json
 import os
 import shutil
+import subprocess
 import time
 from collections.abc import Callable
 from typing import Any
 
-from .contracts import ToolResult, resolve_state_dir
-from .quarantine import BIDI_ZW_RE
+from .contracts import ToolResult, resolve_state_dir, sign_payload
+from .quarantine import BIDI_ZW_RE, INJECTION_RE, wrap_untrusted_data
 
 MCP_PURPOSE = {
     "context7": "Up-to-date library documentation lookup (resolve-library-id, query-docs)",
@@ -22,50 +24,66 @@ MCP_PURPOSE = {
     "visualization": "Chart rendering",
 }
 
+_ALL_CORE_TOOLS = set(MCP_PURPOSE.keys()) | {
+    "research_crawl",
+    "ruff",
+    "unittest",
+    "git",
+    "jarvis-lite",
+    "avengers",
+}
+
 ROLE_ALLOWED_SERVERS = {
-    "fury": set(MCP_PURPOSE.keys())
-    | {"research_crawl", "synap", "ruff", "pytest", "git", "jarvis-lite"},
-    "stark": {"context7", "synap", "rea", "jarvis-lite", "git"},
+    "cap": _ALL_CORE_TOOLS,
+    "fury": {
+        "context7",
+        "research_crawl",
+        "scientific-literature_citations_viewer_mcp",
+        "git",
+        "avengers",
+    },
+    "stark": _ALL_CORE_TOOLS,
     "thor": {
         "context7",
         "notebooks",
         "data-agent-kit-plugin_dak-notebook",
-        "synap",
         "ruff",
-        "pytest",
+        "unittest",
         "git",
+        "avengers",
     },
-    "loki": {"context7", "synap", "git", "pytest"},
-    "widow": {"context7", "synap", "git", "rea"},
-    "punisher": {"context7", "synap", "git", "rea"},
-    "hulk": {"context7", "synap", "ruff", "pytest", "git"},
+    "loki": {"context7", "git", "unittest", "avengers"},
+    "widow": {"context7", "git", "rea", "avengers"},
+    "punisher": {"context7", "git", "rea", "avengers"},
+    "hulk": {"context7", "ruff", "unittest", "git", "avengers"},
     "spiderman": {
         "context7",
         "scientific-literature_citations_viewer_mcp",
         "scientific-literature_dataset_viewer",
         "research_crawl",
+        "avengers",
     },
     "strange": {
         "context7",
         "scientific-literature_citations_viewer_mcp",
         "research_crawl",
+        "avengers",
     },
-    "cap": {"context7", "synap", "git"},
-    "shuri": {"StitchMCP", "visualization", "context7", "synap", "git"},
-    "wanda": {"StitchMCP", "visualization", "context7", "synap", "git"},
-    "vision": {"context7", "synap", "git", "scientific-literature_dataset_viewer"},
-    "xavier": {"context7", "synap", "git", "jarvis-lite"},
-    "wong": {"context7", "git"},
-    "daredevil": {"context7", "synap", "ruff", "pytest", "git"},
+    "shuri": {"StitchMCP", "visualization", "context7", "git", "avengers"},
+    "wanda": {"StitchMCP", "visualization", "context7", "git", "avengers"},
+    "vision": {"context7", "git", "scientific-literature_dataset_viewer", "avengers"},
+    "xavier": {"context7", "git", "jarvis-lite", "avengers"},
+    "wong": {"context7", "git", "avengers"},
+    "daredevil": {"context7", "ruff", "unittest", "git", "avengers"},
     "hawkeye": {
         "context7",
-        "synap",
         "ruff",
-        "pytest",
+        "unittest",
         "git",
         "scientific-literature_dataset_viewer",
+        "avengers",
     },
-    "panther": {"context7", "synap", "git", "rea"},
+    "panther": {"context7", "git", "rea", "avengers"},
 }
 
 
@@ -139,15 +157,15 @@ def health_check_mcp(repo_root: str, mcp_dir: str | None = None) -> ToolResult:
             "tool_count": len(info.get("tools", [])),
         }
     builtins = {
-        t: bool(shutil.which(t)) for t in ("git", "python3", "ruff", "synap", "ollama")
+        t: bool(shutil.which(t)) for t in ("git", "python3", "ruff", "ollama", "codex")
     }
     return ToolResult(ok=True, data={"mcp": report, "builtins": builtins})
 
 
 def load_tool_on_demand(
-    server: str, tool: str, hero: str = "fury", mcp_dir: str | None = None
+    server: str, tool: str, hero: str = "cap", mcp_dir: str | None = None
 ) -> ToolResult:
-    """Load a single MCP tool schema on demand, enforcing role-based access."""
+    """Load a single MCP tool schema on demand, enforcing role-based access and injection checks."""
     h = hero.lower()
     allowed = ROLE_ALLOWED_SERVERS.get(h, {"context7"})
     if server not in allowed:
@@ -163,8 +181,107 @@ def load_tool_on_demand(
             ok=False, error_code="TOOL_NOT_FOUND", data=f"{server}/{tool}"
         )
     with open(tpath, encoding="utf-8") as f:
-        schema = json.load(f)
-    return ToolResult(ok=True, data={"server": server, "tool": tool, "schema": schema})
+        raw = f.read()
+    if BIDI_ZW_RE.search(raw) or INJECTION_RE.search(raw):
+        return ToolResult(
+            ok=False,
+            error_code="MCP_SCHEMA_POISONED",
+            data=f"Suspicious instruction/unicode detected in {server}/{tool}",
+        )
+    schema = json.loads(raw)
+    sha = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+    return ToolResult(
+        ok=True, data={"server": server, "tool": tool, "sha256": sha, "schema": schema}
+    )
+
+
+def call_stdio_mcp(
+    command: list[str],
+    tool_name: str,
+    arguments: dict[str, Any],
+    timeout_s: int = 20,
+) -> ToolResult:
+    """Zero-dependency Python stdlib JSON-RPC 2.0 stdio MCP client with CaMeL output wrapping."""
+    reqs = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "avengers-hq", "version": "1.0"},
+            },
+        },
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": tool_name, "arguments": arguments},
+        },
+    ]
+    stdin_payload = "\n".join(json.dumps(r) for r in reqs) + "\n"
+    try:
+        proc = subprocess.run(
+            command,
+            input=stdin_payload,
+            text=True,
+            capture_output=True,
+            timeout=timeout_s,
+            check=False,
+            start_new_session=True,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return ToolResult(
+            ok=False, error_code="MCP_CALL_FAILED", retryable=True, data=str(exc)
+        )
+    if proc.returncode != 0 and not proc.stdout.strip():
+        return ToolResult(
+            ok=False, error_code="MCP_CALL_FAILED", data=proc.stderr[:400]
+        )
+    for line in reversed(proc.stdout.splitlines()):
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if msg.get("id") == 2:
+            if "error" in msg:
+                return ToolResult(
+                    ok=False, error_code="MCP_RPC_ERROR", data=msg["error"]
+                )
+            wrapped = wrap_untrusted_data(
+                f"mcp:{tool_name}", json.dumps(msg.get("result"))
+            )
+            return ToolResult(
+                ok=True,
+                data={"result": msg.get("result"), "wrapped": wrapped["wrapped_text"]},
+            )
+    return ToolResult(ok=False, error_code="MCP_NO_RESPONSE", data=proc.stdout[:400])
+
+
+def pin_mcp_schemas(repo_root: str, mcp_dir: str | None = None) -> ToolResult:
+    """Compute and HMAC-sign .hq/.mcp-lock.json across discovered MCP tool schemas."""
+    inv = inventory_mcp(repo_root, mcp_dir=mcp_dir)
+    base = mcp_dir or os.path.expanduser("~/.gemini/antigravity-cli/mcp")
+    pins: dict[str, dict[str, str]] = {}
+    for sname, info in (inv.data or {}).get("servers", {}).items():
+        sdir = os.path.join(base, sname)
+        if not os.path.isdir(sdir):
+            continue
+        pins[sname] = {}
+        for t in info.get("tools", []):
+            tp = os.path.join(sdir, f"{t}.json")
+            if os.path.isfile(tp):
+                with open(tp, "rb") as f:
+                    pins[sname][t] = hashlib.sha256(f.read()).hexdigest()
+    state_dir = resolve_state_dir(repo_root)
+    os.makedirs(state_dir, exist_ok=True)
+    lock_p = os.path.join(state_dir, ".mcp-lock.json")
+    signed = sign_payload({"pins": pins})
+    with open(lock_p, "w", encoding="utf-8") as f:
+        json.dump(signed, f, indent=2)
+    return ToolResult(ok=True, data={"lock_path": lock_p, "servers": len(pins)})
 
 
 def call_with_resilience(
@@ -209,7 +326,7 @@ def call_with_resilience(
     )
 
 
-def mcp_op(repo_root: str, sub: str, args: list[str], hero: str = "fury") -> ToolResult:
+def mcp_op(repo_root: str, sub: str, args: list[str], hero: str = "cap") -> ToolResult:
     if sub == "list":
         return inventory_mcp(repo_root)
     if sub == "health":

@@ -82,9 +82,9 @@ def emit_deny(harness: str, reason: str) -> int:
 
 
 def handle_pre_tool_use(repo_root: str, harness: str, payload: dict) -> int:
-    ti = payload.get("tool_input") or {}
+    ti = payload.get("tool_input")
     if not isinstance(ti, dict):
-        return 0
+        return emit_deny(harness, "missing or non-dict tool_input (fail-closed)")
     cmd = ti.get("command", "")
     if isinstance(cmd, str) and cmd:
         for pat, reason in BLOCK_CMD_PATTERNS:
@@ -117,37 +117,60 @@ def handle_pre_tool_use(repo_root: str, harness: str, payload: dict) -> int:
         or ti.get("TargetFile")
         or ti.get("target_file")
         or ti.get("notebook_path")
+        or ti.get("dest")
+        or ti.get("destination")
         or ""
     )
-    if isinstance(target, str) and target and not is_read_only_tool:
+    if isinstance(target, str) and target:
         real_root = os.path.realpath(repo_root)
         try:
             abs_t = target if os.path.isabs(target) else os.path.join(real_root, target)
-            real_target = safe_rel_path(real_root, os.path.relpath(abs_t, real_root))
+            real_target = safe_rel_path(
+                real_root, os.path.relpath(abs_t, real_root), allow_state=True
+            )
         except ValueError as exc:
             return emit_deny(harness, str(exc))
         rel_norm = os.path.relpath(real_target, real_root).replace("\\", "/")
-        for prot in PROTECTED_WRITE_PATHS:
-            if rel_norm == prot.rstrip("/") or rel_norm.startswith(prot):
-                return emit_deny(harness, f"protected path write ({prot})")
-        state_dir = resolve_state_dir(repo_root)
-        frozen_path = os.path.join(state_dir, ".frozen-tests.json")
-        if os.path.exists(frozen_path):
-            try:
-                with open(frozen_path, encoding="utf-8") as f:
-                    frozen = json.load(f)
-                frozen_lower = {
-                    os.path.normpath(k).replace("\\", "/").lower() for k in frozen
-                }
-                if (
-                    os.path.normpath(rel_norm).replace("\\", "/").lower()
-                    in frozen_lower
-                ):
+        if is_read_only_tool:
+            if os.path.basename(rel_norm).startswith(".env") or rel_norm.startswith(
+                ".git/"
+            ):
+                return emit_deny(harness, f"protected secret read ({rel_norm})")
+        else:
+            for prot in PROTECTED_WRITE_PATHS:
+                if rel_norm == prot.rstrip("/") or rel_norm.startswith(prot):
+                    return emit_deny(harness, f"protected path write ({prot})")
+            state_dir = resolve_state_dir(repo_root)
+            frozen_path = os.path.join(state_dir, ".frozen-tests.json")
+            if os.path.exists(frozen_path):
+                try:
+                    with open(frozen_path, encoding="utf-8") as f:
+                        raw_frozen = json.load(f)
+                    if isinstance(raw_frozen, dict) and "hashes" in raw_frozen:
+                        from avengers_core.contracts import verify_payload
+
+                        if not verify_payload(raw_frozen):
+                            return emit_deny(
+                                harness,
+                                "tampered .frozen-tests.json HMAC (fail-closed)",
+                            )
+                        frozen = raw_frozen["hashes"]
+                    else:
+                        frozen = raw_frozen
+                    frozen_lower = {
+                        os.path.normpath(k).replace("\\", "/").lower() for k in frozen
+                    }
+                    if (
+                        os.path.normpath(rel_norm).replace("\\", "/").lower()
+                        in frozen_lower
+                    ):
+                        return emit_deny(
+                            harness, f"frozen acceptance test ({rel_norm}) is locked"
+                        )
+                except (OSError, json.JSONDecodeError):
                     return emit_deny(
-                        harness, f"frozen acceptance test ({rel_norm}) is locked"
+                        harness, "corrupt .frozen-tests.json (fail-closed)"
                     )
-            except (OSError, json.JSONDecodeError):
-                return emit_deny(harness, "corrupt .frozen-tests.json (fail-closed)")
     return 0
 
 
@@ -319,7 +342,7 @@ def _process_transcript_cursor(
         ][:200]
     else:
         lesson = sanitized_hits[-1][:200]
-    memory_op(repo_root, "add", "fury", lesson, layer="Procedural")
+    memory_op(repo_root, "add", "cap", lesson, layer="Procedural")
 
 
 def handle_stop(repo_root: str, harness: str, payload: dict) -> int:
@@ -341,7 +364,7 @@ def handle_stop(repo_root: str, harness: str, payload: dict) -> int:
             tpath = os.environ.get("AVENGERS_TRANSCRIPT_PATH", "")
             _process_transcript_cursor(repo_root, state_dir, tpath)
             subprocess.run(
-                [os.path.join(HQ_ROOT, "hooks/stop.sh"), "fury"],
+                [os.path.join(HQ_ROOT, "hooks/stop.sh"), "cap"],
                 cwd=repo_root,
                 check=False,
                 capture_output=True,
@@ -372,7 +395,15 @@ def main() -> int:
         else "SessionStart"
     )
     raw = sys.stdin.read() if not sys.stdin.isatty() else ""
-    if raw.strip():
+    if not raw.strip():
+        if event in ("PreToolUse", "BeforeTool"):
+            print(
+                "Blocked by Avengers HQ: empty hook payload (fail-closed).",
+                file=sys.stderr,
+            )
+            return 2
+        payload = {}
+    else:
         try:
             payload = json.loads(raw)
         except json.JSONDecodeError:
@@ -383,9 +414,13 @@ def main() -> int:
                 )
                 return 2
             payload = {}
-    else:
-        payload = {}
     if not isinstance(payload, dict):
+        if event in ("PreToolUse", "BeforeTool"):
+            print(
+                "Blocked by Avengers HQ: non-object hook payload (fail-closed).",
+                file=sys.stderr,
+            )
+            return 2
         payload = {}
 
     repo_root = (
@@ -394,17 +429,22 @@ def main() -> int:
     )
     harness = detect_harness(payload)
 
-    if event in ("PreToolUse", "BeforeTool"):
-        return handle_pre_tool_use(repo_root, harness, payload)
-    if event in ("PostToolUse", "AfterTool"):
-        return handle_post_tool_use(repo_root, harness, payload)
-    if event == "SessionStart":
-        return handle_session_start(repo_root, harness, payload)
-    if event == "PreCompact":
-        return handle_pre_compact(repo_root, harness, payload)
-    if event in ("Stop", "SessionEnd"):
-        return handle_stop(repo_root, harness, payload)
-    return 0
+    try:
+        if event in ("PreToolUse", "BeforeTool"):
+            return handle_pre_tool_use(repo_root, harness, payload)
+        if event in ("PostToolUse", "AfterTool"):
+            return handle_post_tool_use(repo_root, harness, payload)
+        if event == "SessionStart":
+            return handle_session_start(repo_root, harness, payload)
+        if event == "PreCompact":
+            return handle_pre_compact(repo_root, harness, payload)
+        if event in ("Stop", "SessionEnd"):
+            return handle_stop(repo_root, harness, payload)
+        return emit_deny(harness, f"unknown hook event ({event})")
+    except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+        if event in ("PreToolUse", "BeforeTool"):
+            return emit_deny(harness, f"hook error ({exc})")
+        return 0
 
 
 if __name__ == "__main__":

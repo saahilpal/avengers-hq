@@ -1,26 +1,27 @@
 ---
 name: observability-incident
-description: Add structured JSON logs, correlation IDs, OpenTelemetry spans, SLO alerts, and incident postmortems.
+description: Add structured JSON logs, OpenTelemetry trace IDs, Sentry error context, SLO alerts, and incident runbooks. Do NOT use for one-off CLI scripts.
 ---
 
 # observability-incident
 
 ## When to Use
-Instrumenting services, CLI pipelines, or debugging production/CI incidents.
+Instrumenting services for production debugging, latency tracking, or incident triage.
 
 ## When Not to Use
-Throwaway one-off scripts.
+Throwaway scripts or simple local utilities with no service boundary.
 
 ## Steps
-1. **Emit structured JSON logs with `mission_id`/`request_id`, `duration_ms`, and `error_code`.** *Why:* Makes failures grep-able without guessing.
-2. **Redact secrets and PII before writing any log or trace.** *Why:* Prevents credential leaks in log aggregators.
-3. **Write a blameless root-cause note + regression test after any incident.** *Why:* Turns outages into permanent guards.
+1. Emit structured JSON logs with `ts`, `level`, `trace_id`, `task_id`, and redacted secrets.
+2. Propagate OpenTelemetry trace/span IDs across HTTP, queues, and DB calls.
+3. Capture actionable errors in Sentry/alerts with user/tenant IDs (no PII/secrets) and SLO thresholds.
+4. Document symptom -> check -> mitigation in a short runbook.
 
 ## Common Mistakes
-Unstructured `print()` debugging left in prod; logging raw auth headers.
+- Logging raw request headers/tokens or unstructured `print()` spam (why: leaks secrets and hides root cause).
 
 ## How to Check
-Logs parse as valid JSON with zero secret matches in `avengers audit`.
+Verify logs parse as valid JSON, `trace_id` correlates end-to-end, and secrets are redacted.
 
 ## Example
-Add `duration_ms` and `error_code` to `events.jsonl` and verify with `jq`.
+API middleware injects `trace_id`, logs duration + status in JSON, and redacts `Authorization` headers.

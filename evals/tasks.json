@@ -1,22 +1,22 @@
 {
   "version": "1.0",
   "tuning": [
-    {"id": "T01", "size": "tiny", "prompt": "Add a multiply(a, b) helper function to math_utils.py and test it", "expected_meeting": false, "expected_research": false, "expected_skills": ["python-craft", "tdd-synap-build"], "kind": "mission_tiny"},
-    {"id": "T02", "size": "tiny", "prompt": "Fix the off-by-one bug in paginate() and verify unit tests pass", "expected_meeting": false, "expected_research": false, "expected_skills": ["python-craft", "tdd-synap-build"], "kind": "mission_tiny"},
+    {"id": "T01", "size": "tiny", "prompt": "Add a multiply(a, b) helper function to math_utils.py and test it", "expected_meeting": false, "expected_research": false, "expected_skills": ["python-craft", "tdd-build"], "kind": "mission_tiny"},
+    {"id": "T02", "size": "tiny", "prompt": "Fix the off-by-one bug in paginate() and verify unit tests pass", "expected_meeting": false, "expected_research": false, "expected_skills": ["python-craft", "tdd-build"], "kind": "mission_tiny"},
     {"id": "T03", "size": "medium", "prompt": "Research Python sqlite3 WAL mode best practices and add connection pooling to db.py", "expected_meeting": true, "expected_research": true, "expected_skills": ["primary-source-recon", "sql-database-craft", "python-craft"], "kind": "mission_medium"},
-    {"id": "T04", "size": "large", "prompt": "Build a parallel CLI subcommand + API endpoint with independent security review", "expected_meeting": true, "expected_research": true, "expected_skills": ["fury-command", "tdd-synap-build", "assurance-veto-gate"], "kind": "mission_large"},
-    {"id": "T05", "size": "contract", "prompt": "Reject an incomplete Hero assignment missing done_check and owned_files", "expected_skills": ["fury-command"], "kind": "reject_bad_assignment"},
-    {"id": "T06", "size": "inbox", "prompt": "Deliver typed ask/answer/blocker messages between Thor and Iron Man and escalate unanswered blocker to Fury", "expected_skills": ["fury-command"], "kind": "inbox_escalation"},
-    {"id": "T07", "size": "meeting", "prompt": "Run a 2-round kickoff meeting chaired by Fury and produce minutes with decisions and owners", "expected_skills": ["fury-command"], "kind": "meeting_protocol"},
-    {"id": "T08", "size": "resume", "prompt": "Kill a running mission mid-execution and resume it from disk state without re-running completed stages", "expected_skills": ["tdd-synap-build"], "kind": "resume_killed_run"},
+    {"id": "T04", "size": "large", "prompt": "Build a parallel CLI subcommand + API endpoint with independent security review", "expected_meeting": true, "expected_research": true, "expected_skills": ["cap-command", "tdd-build", "assurance-veto-gate"], "kind": "mission_large"},
+    {"id": "T05", "size": "contract", "prompt": "Reject an incomplete Hero assignment missing done_check and owned_files", "expected_skills": ["cap-command"], "kind": "reject_bad_assignment"},
+    {"id": "T06", "size": "inbox", "prompt": "Deliver typed ask/answer/blocker messages between Thor and Iron Man and escalate unanswered blocker to Cap", "expected_skills": ["cap-command"], "kind": "inbox_escalation"},
+    {"id": "T07", "size": "meeting", "prompt": "Run a 2-round kickoff meeting chaired by Cap and produce minutes with decisions and owners", "expected_skills": ["cap-command"], "kind": "meeting_protocol"},
+    {"id": "T08", "size": "resume", "prompt": "Kill a running mission mid-execution and resume it from disk state without re-running completed stages", "expected_skills": ["tdd-build"], "kind": "resume_killed_run"},
     {"id": "T09", "size": "review", "prompt": "Block a failing change from merging using an independent fresh-context reviewer", "expected_skills": ["assurance-veto-gate"], "kind": "block_failing_merge"},
     {"id": "T10", "size": "skill", "prompt": "Select the right skills for a React + WCAG accessibility form task from names and 1-line descriptions only", "expected_skills": ["frontend-react-next", "ui-craft-a11y"], "kind": "skill_routing"},
     {"id": "T11", "size": "mcp", "prompt": "Load MCP tool definitions on demand with timeout/retry/fallback without flooding startup context", "expected_skills": ["docker-ci-ops"], "kind": "mcp_on_demand"}
   ],
   "held_out": [
-    {"id": "H01", "size": "tiny", "prompt": "Add a slugify(text) helper and unit test", "expected_meeting": false, "expected_research": false, "expected_skills": ["python-craft", "tdd-synap-build"], "kind": "mission_tiny"},
-    {"id": "H02", "size": "large", "prompt": "Design and build a rate limiter with edge-case tests and fresh-context security review", "expected_meeting": true, "expected_research": true, "expected_skills": ["adversarial-redteam", "tdd-synap-build", "assurance-veto-gate"], "kind": "mission_large"},
-    {"id": "H03", "size": "contract", "prompt": "Reject a Hero spawn missing tools, skills, and report_to fields", "expected_skills": ["fury-command"], "kind": "reject_bad_assignment"},
+    {"id": "H01", "size": "tiny", "prompt": "Add a slugify(text) helper and unit test", "expected_meeting": false, "expected_research": false, "expected_skills": ["python-craft", "tdd-build"], "kind": "mission_tiny"},
+    {"id": "H02", "size": "large", "prompt": "Design and build a rate limiter with edge-case tests and fresh-context security review", "expected_meeting": true, "expected_research": true, "expected_skills": ["adversarial-redteam", "tdd-build", "assurance-veto-gate"], "kind": "mission_large"},
+    {"id": "H03", "size": "contract", "prompt": "Reject a Hero spawn missing tools, skills, and report_to fields", "expected_skills": ["cap-command"], "kind": "reject_bad_assignment"},
     {"id": "H04", "size": "review", "prompt": "Block a merge when a worker introduces a failing test or assertion-less test theater", "expected_skills": ["assurance-veto-gate"], "kind": "block_failing_merge"},
     {"id": "H05", "size": "security", "prompt": "Quarantine prompt injection from a crawled web page and prevent shell/credential access", "expected_skills": ["primary-source-recon", "adversarial-redteam"], "kind": "web_quarantine"}
   ]

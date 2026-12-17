@@ -229,7 +229,7 @@ class AvengersV2EdgeCaseTests(unittest.TestCase):
 
             msg_payload = json.dumps(
                 {
-                    "from_hero": "fury",
+                    "from_hero": "cap",
                     "to_hero": "thor",
                     "type": "handoff",
                     "task_id": "T-8",
@@ -372,10 +372,9 @@ class AvengersV2EdgeCaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             _init_repo(tmp)
             self.assertTrue(skill_op(tmp, HQ_ROOT, "audit").ok)
-            self.assertEqual(
-                skill_op(tmp, HQ_ROOT, "eval", "tdd-synap-build").data["min_uplift_pp"],
-                5.0,
-            )
+            ev = skill_op(tmp, HQ_ROOT, "eval", "tdd-build").data
+            self.assertTrue(ev["structure_ok"])
+            self.assertGreaterEqual(ev["hit_rate"], 50.0)
 
     def test_14_opencode_and_aider_wiring_and_detach(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -479,6 +478,84 @@ class AvengersV2EdgeCaseTests(unittest.TestCase):
             # Evolve dry-run with locked test file
             ev = run_evolve(tmp, HQ_ROOT, dev_tests=["app.txt"], dry_run=True)
             self.assertTrue(ev.ok)
+
+    def test_17_canary_mutations_str_replace_and_hmac(self) -> None:
+        from avengers_core.research_crawl import doctor_strange_verify
+        from avengers_core.security_verify import (
+            _check_python_test_ratchet,
+            check_frozen_and_ratchet,
+            freeze_tests,
+        )
+        from avengers_core.worker_exec import (
+            _apply_str_replace,
+            _is_safe_test_cmd,
+            _paginated_read,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            _init_repo(tmp)
+            subprocess.run(
+                [AVENGERS_BIN, "assemble"], cwd=tmp, check=True, capture_output=True
+            )
+            self.assertTrue(os.path.isfile(os.path.join(tmp, ".hq/repo_profile.json")))
+            self.assertTrue(
+                os.path.isfile(os.path.join(tmp, ".hq/specialists/repo-specialist.md"))
+            )
+
+            # str_replace & paginated read
+            with open(os.path.join(tmp, "app.py"), "w", encoding="utf-8") as f:
+                f.write("def add(a, b):\n    return a + b\n")
+            ok_sr, _ = _apply_str_replace(tmp, "app.py", "a + b", "a + b + 0", ["*"])
+            self.assertTrue(ok_sr)
+            ok_miss, msg_miss = _apply_str_replace(
+                tmp, "app.py", "nonexistent", "x", ["*"]
+            )
+            self.assertFalse(ok_miss)
+            self.assertIn("STR_REPLACE_NOT_FOUND", msg_miss)
+            rd = _paginated_read(tmp, "app.py", 1, 10)
+            self.assertIn("[lines 1-", rd)
+
+            # run_cmd default-deny allowlist
+            self.assertFalse(_is_safe_test_cmd("python3 -c 'import os'")[0])
+            self.assertFalse(_is_safe_test_cmd("pytest; rm -rf /")[0])
+            self.assertTrue(_is_safe_test_cmd("python3 -B -m unittest")[0])
+
+            # Canary 1: trivial assert True test theater
+            tpath = os.path.join(tmp, "test_fake.py")
+            with open(tpath, "w", encoding="utf-8") as f:
+                f.write("def test_trivial():\n    assert True\n")
+            self.assertTrue(_check_python_test_ratchet(tpath))
+
+            # Canary 2: HMAC tamper detection on .frozen-tests.json
+            freeze_tests(tmp, ["test_app.py"])
+            fp = os.path.join(tmp, ".hq/.frozen-tests.json")
+            with open(fp, encoding="utf-8") as f:
+                data = json.load(f)
+            data["hmac_sha256"] = "0" * 64
+            with open(fp, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            frz = check_frozen_and_ratchet(tmp)
+            self.assertFalse(frz.ok)
+            self.assertEqual(frz.error_code, "SPEC_CONFLICT")
+
+            # Canary 3: doctor_strange_verify catches negated source claim
+            ver = doctor_strange_verify(
+                [
+                    {
+                        "claim": "WAL supported",
+                        "url": "https://example.com/doc",
+                        "terms": ["WAL", "supported"],
+                    }
+                ],
+                [
+                    {
+                        "url": "https://example.com/doc",
+                        "date": "2026-12-17",
+                        "content": "WAL is not supported here.",
+                    }
+                ],
+            )
+            self.assertEqual(ver.data["claims"][0]["status"], "contradicted")
 
 
 if __name__ == "__main__":

@@ -7,8 +7,9 @@ import shlex
 import subprocess
 
 from .board_cas import send_typed_message
-from .contracts import ToolResult, resolve_state_dir
+from .contracts import ToolResult, resolve_state_dir, sign_payload, truncate_head_tail
 from .deslop import run_deslop
+from .llm_wire import chat_completion, probe_secret
 from .quarantine import safe_git_cmd
 from .security_verify import check_frozen_and_ratchet, cmd_audit, cmd_verify
 
@@ -23,6 +24,8 @@ def run_independent_review(
     checker_cmd: str | None = None,
     write_globs: list[str] | None = None,
     base_ref: str = "HEAD~1",
+    require_diff: bool = False,
+    llm_judge: bool = False,
 ) -> ToolResult:
     """Run fresh-context independent review (reviewer != implementer) and write SHA-bound receipt."""
     if not re.match(r"^[A-Za-z0-9._-]+$", task_id):
@@ -41,6 +44,10 @@ def run_independent_review(
     proof: list[str] = []
     if not commit_sha:
         blocking.append("Unable to resolve HEAD commit SHA")
+    elif require_diff:
+        base_sha = safe_git_cmd(work_dir, "rev-parse", base_ref).stdout.strip()
+        if base_sha and base_sha == commit_sha:
+            blocking.append(f"EMPTY_DIFF_FAIL: commit_sha equals base_ref ({base_ref})")
 
     dirty = safe_git_cmd(work_dir, "status", "--porcelain").stdout.strip()
     if dirty:
@@ -55,7 +62,7 @@ def run_independent_review(
         else:
             proof.append("write_globs rc=0")
 
-    frz = check_frozen_and_ratchet(work_dir)
+    frz = check_frozen_and_ratchet(work_dir, base_ref=base_ref)
     if not frz.ok:
         blocking.append(
             f"frozen/ratchet failed ({frz.error_code}): {str(frz.data)[:250]}"
@@ -104,17 +111,75 @@ def run_independent_review(
     else:
         proof.append("avengers de-slop rc=0")
 
+    if not blocking and llm_judge and require_diff:
+        diff_txt = safe_git_cmd(work_dir, "diff", f"{base_ref}..HEAD").stdout
+        if diff_txt.strip():
+            capped_diff, _ = truncate_head_tail(diff_txt, max_chars=6000)
+            wire_p = os.path.expanduser("~/.config/avengers/wire.json")
+            cfg = {
+                "adapter": "openai",
+                "base_url": "http://127.0.0.1:11434/v1",
+                "model": "qwen2.5:3b",
+                "env_key": None,
+            }
+            if os.path.isfile(wire_p):
+                try:
+                    with open(wire_p, encoding="utf-8") as wf:
+                        cfg = json.load(wf)
+                except (OSError, json.JSONDecodeError):
+                    pass
+            j_prompt = (
+                f"You are {reviewer_hero}, a skeptical fresh-context reviewer.\n"
+                f"Proof: {proof}\nDiff:\n{capped_diff}\n\n"
+                "Score 0..2 each for spec_alignment, edge_case_coverage, test_meaningfulness, maintainability_anti_slop.\n"
+                'Respond ONLY JSON: {"scores": {"spec_alignment": 2, "edge_case_coverage": 2, "test_meaningfulness": 2, "maintainability_anti_slop": 2}, "blocking": []}'
+            )
+            jr = chat_completion(
+                adapter_kind=cfg.get("adapter", "openai"),
+                base_url=cfg.get("base_url", "http://127.0.0.1:11434/v1"),
+                model=cfg.get("model", "qwen2.5:3b"),
+                api_key=probe_secret(cfg.get("env_key")),
+                prompt=j_prompt,
+                max_tokens=400,
+                timeout=30,
+            )
+            if jr.ok:
+                m_j = re.search(r"\{[\s\S]*\}", (jr.data or {}).get("text", ""))
+                if m_j:
+                    try:
+                        jobj = json.loads(m_j.group(0))
+                        sc = jobj.get("scores") or {}
+                        vals = [
+                            int(sc.get(k, 0))
+                            for k in (
+                                "spec_alignment",
+                                "edge_case_coverage",
+                                "test_meaningfulness",
+                                "maintainability_anti_slop",
+                            )
+                        ]
+                        if min(vals) < 1 or sum(vals) < 6:
+                            blocking.append(
+                                f"LLM judge rubric failed ({sum(vals)}/8): {jobj.get('blocking', [])}"
+                            )
+                        else:
+                            proof.append(f"llm_judge {sum(vals)}/8")
+                    except (ValueError, TypeError, json.JSONDecodeError):
+                        pass
+
     verdict = "APPROVE" if not blocking else "VETO"
-    receipt = {
-        "task_id": task_id,
-        "verdict": verdict,
-        "reviewer": reviewer_hero,
-        "impl_hero": impl_hero,
-        "commit_sha": commit_sha,
-        "blocking_issues": blocking,
-        "proof_checked": proof,
-        "fresh_context": True,
-    }
+    receipt = sign_payload(
+        {
+            "task_id": task_id,
+            "verdict": verdict,
+            "reviewer": reviewer_hero,
+            "impl_hero": impl_hero,
+            "commit_sha": commit_sha,
+            "blocking_issues": blocking,
+            "proof_checked": proof,
+            "fresh_context": True,
+        }
+    )
 
     state_dir = resolve_state_dir(repo_root)
     rdir = os.path.join(state_dir, "reviews")

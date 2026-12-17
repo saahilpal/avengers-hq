@@ -373,6 +373,28 @@ EOF
     ensure_exclude ".claude/commands/"
     # Auto-wire best available LLM backend once during assemble
     python3 "$HQ_ROOT/scripts/hq-cli.py" "$REPO_ROOT" "$HQ_ROOT" wire auto --no-smoke >/dev/null 2>&1 || true
+    # Deterministic Stack Probe + First-Run Repo Specialist Bootstrap
+    python3 -B -c '
+import json, os, sys
+repo = sys.argv[1]
+hq_dir = os.path.join(repo, ".hq")
+stacks = []
+for mf, label in (("package.json", "node"), ("pyproject.toml", "python"), ("requirements.txt", "python"), ("go.mod", "go"), ("Cargo.toml", "rust"), ("Dockerfile", "docker")):
+    if os.path.isfile(os.path.join(repo, mf)) and label not in stacks:
+        stacks.append(label)
+c4 = os.path.isfile(os.path.expanduser("~/.local/share/avengers-hq/crawl4ai-venv/bin/python"))
+repo_name = os.path.basename(os.path.abspath(repo))
+prof = {"repo": repo_name, "stacks": stacks or ["generic"], "crawl4ai": "ready" if c4 else "urllib_fallback"}
+with open(os.path.join(hq_dir, "repo_profile.json"), "w", encoding="utf-8") as f:
+    json.dump(prof, f, indent=2)
+spec_dir = os.path.join(hq_dir, "specialists")
+os.makedirs(spec_dir, exist_ok=True)
+spec_path = os.path.join(spec_dir, "repo-specialist.md")
+if not os.path.exists(spec_path):
+    stack_str = ", ".join(prof["stacks"])
+    with open(spec_path, "w", encoding="utf-8") as f:
+        f.write(f"# Repo Specialist ({repo_name})\n\n- **Stacks:** {stack_str}\n- **Verify:** `avengers verify`\n- **Recon:** Use `context7` or `avengers crawl <url> spiderman` for exact dependency docs.\n")
+' "$REPO_ROOT"
   fi
 
   ensure_exclude ".hq/"

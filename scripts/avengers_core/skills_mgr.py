@@ -3,35 +3,34 @@
 import hashlib
 import json
 import os
-import re
 import time
 import tomllib
 
 from .contracts import ToolResult, resolve_state_dir
+from .router import route_skills
 
-_SKILL_CACHE: dict[str, dict[str, str]] = {}
 
-
-def _discover_hq_skills(hq_root: str) -> dict[str, str]:
-    key = os.path.abspath(hq_root)
-    if key in _SKILL_CACHE:
-        return dict(_SKILL_CACHE[key])
-    found = {}
-    root_orch = os.path.join(hq_root, ".agents/skills/avengers-orchestrator")
-    if os.path.isdir(root_orch):
-        found["avengers-orchestrator"] = root_orch
+def _discover_hq_skills(hq_root: str, repo_root: str | None = None) -> dict[str, str]:
+    found: dict[str, str] = {}
     agents_dir = os.path.join(hq_root, ".agents")
-    if not os.path.isdir(agents_dir):
-        return found
-    for dept in sorted(os.listdir(agents_dir)):
-        sdir = os.path.join(agents_dir, dept, "skills")
-        if not os.path.isdir(sdir):
-            continue
-        for sname in sorted(os.listdir(sdir)):
-            full = os.path.join(sdir, sname)
-            if os.path.isfile(os.path.join(full, "SKILL.md")):
-                found[sname] = full
-    _SKILL_CACHE[key] = dict(found)
+    if os.path.isdir(agents_dir):
+        for dept in sorted(os.listdir(agents_dir)):
+            sdir = os.path.join(agents_dir, dept, "skills")
+            if not os.path.isdir(sdir):
+                continue
+            for sname in sorted(os.listdir(sdir)):
+                full = os.path.join(sdir, sname)
+                if os.path.isfile(os.path.join(full, "SKILL.md")):
+                    found[sname] = full
+    if repo_root:
+        repo_skills = os.path.join(resolve_state_dir(repo_root), "skills")
+        if os.path.isdir(repo_skills):
+            for sname in sorted(os.listdir(repo_skills)):
+                full = os.path.join(repo_skills, sname)
+                if os.path.isfile(
+                    os.path.join(full, "SKILL.md")
+                ) and not os.path.islink(full):
+                    found[sname] = full
     return found
 
 
@@ -96,31 +95,27 @@ def search_skills(
     repo_root: str,
     hq_root: str,
     query: str,
-    hero: str = "fury",
+    hero: str = "cap",
     top_k: int = 3,
     log: bool = True,
 ) -> ToolResult:
-    """Mid-task skill search: ranks skills by query relevance and logs selection + reason."""
-    catalog = _discover_hq_skills(hq_root)
-    q_tokens = {t for t in re.findall(r"[a-z0-9]+", query.lower()) if len(t) >= 2}
-    scored: list[tuple[float, str, str, list[str]]] = []
-    for sname, sdir in catalog.items():
-        _, desc = _parse_frontmatter(os.path.join(sdir, "SKILL.md"))
-        name_toks = set(re.findall(r"[a-z0-9]+", sname.lower()))
-        desc_toks = set(re.findall(r"[a-z0-9]+", desc.lower()))
-        name_hits = sorted(q_tokens & name_toks)
-        desc_hits = sorted(q_tokens & desc_toks)
-        score = len(name_hits) * 3.0 + len(desc_hits) * 1.5
-        if score > 0:
-            matched = sorted(set(name_hits + desc_hits))
-            scored.append((score, sname, desc, matched))
-    scored.sort(key=lambda x: (-x[0], x[1]))
-    picks = scored[:top_k]
-    selected = [p[1] for p in picks]
-    reasons = {p[1]: f"matched={p[3]} score={p[0]}" for p in picks}
+    """4-layer Laya skill search: ranks enabled skills via FTS5 BM25 + trigram + UCB1 bandit."""
+    catalog = _discover_hq_skills(hq_root, repo_root=repo_root)
+    state_dir = resolve_state_dir(repo_root)
+    toml_path = os.path.join(state_dir, "skills.toml")
+    enabled = set(_load_enabled(toml_path, list(catalog.keys())))
+    picks = route_skills(
+        repo_root, catalog, query, hero=hero, top_k=top_k, enabled=enabled
+    )
+    selected = [p["skill"] for p in picks]
+    reasons = {
+        p[
+            "skill"
+        ]: f"score={p['score']} bm25={p['bm25']} tri={p['trigram']} ucb={p['ucb']}"
+        for p in picks
+    }
 
     if log:
-        state_dir = resolve_state_dir(repo_root)
         os.makedirs(state_dir, exist_ok=True)
         log_p = os.path.join(state_dir, "skill_selections.jsonl")
         with open(log_p, "a", encoding="utf-8") as f:
@@ -233,16 +228,25 @@ def skill_op(
                 )
 
         def _eval_one(sname: str) -> dict:
+            sdir = catalog[sname]
+            with open(os.path.join(sdir, "SKILL.md"), encoding="utf-8") as sf:
+                raw_txt = sf.read()
+            fm_ok = (
+                raw_txt.startswith("---\n")
+                and "name:" in raw_txt.split("\n---\n", 1)[0]
+                and "description:" in raw_txt.split("\n---\n", 1)[0]
+                and len(raw_txt.splitlines()) < 500
+            )
             relevant = [t for t in all_t if sname in t.get("expected_skills", [])]
             if not relevant:
                 return {
                     "skill": sname,
                     "trials": 0,
-                    "uplift_pp": 0.0,
-                    "min_uplift_pp": 5.0,
+                    "structure_ok": fm_ok,
+                    "hit_rate": 0.0,
                     "recommend_keep": False,
                 }
-            with_hits = sum(
+            hits = sum(
                 1
                 for t in relevant
                 if sname
@@ -253,20 +257,13 @@ def skill_op(
                     or {}
                 ).get("selected", [])
             )
-            without_hits = sum(
-                1 for t in relevant if sname.replace("-", " ") in t["prompt"].lower()
-            )
-            with_rate = round(100.0 * with_hits / len(relevant), 1)
-            without_rate = round(100.0 * without_hits / len(relevant), 1)
-            uplift = round(with_rate - without_rate, 1)
+            hit_rate = round(100.0 * hits / len(relevant), 1)
             return {
                 "skill": sname,
                 "trials": len(relevant),
-                "with_skill_rate": with_rate,
-                "without_skill_rate": without_rate,
-                "uplift_pp": uplift,
-                "min_uplift_pp": 5.0,
-                "recommend_keep": uplift >= 5.0,
+                "structure_ok": fm_ok,
+                "hit_rate": hit_rate,
+                "recommend_keep": fm_ok and hit_rate >= 50.0,
             }
 
         if name == "--all":

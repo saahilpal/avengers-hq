@@ -1,17 +1,26 @@
 """Typed ToolResult, single-source HERO_REGISTRY, AssignmentContract, MessageEnvelope, truncation, redaction, and path helpers."""
 
+import hashlib
+import hmac
 import json
+import math
 import os
 import re
+import secrets
 from dataclasses import asdict, dataclass
 from typing import Any
 
 SECRET_PATTERNS = [
-    re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"),
-    re.compile(r"\bghp_[A-Za-z0-9]{20,}"),
+    re.compile(r"\bsk-(?:live|test|proj|ant)?-?[A-Za-z0-9_-]{16,}"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}"),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"),
+    re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}"),
     re.compile(r"\bAKIA[0-9A-Z]{16}"),
-    re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-]{16,}"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{30,}"),
+    re.compile(r"\bxox[bpoa]-[0-9A-Za-z-]{10,}"),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
+    re.compile(r"(?i)\b(?:postgres|mysql|mongodb|redis)://[^:\s]+:[^@\s]+@"),
+    re.compile(r"(?i)(?:bearer|basic)\s+[A-Za-z0-9._\-+/=]{16,}"),
     re.compile(
         r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"
     ),
@@ -155,10 +164,23 @@ HERO_TIER = {
 VALID_MESSAGE_TYPES = {"ask", "answer", "handoff", "blocker", "disagree", "status"}
 
 
-def can_call_hero(from_hero: str, to_hero: str) -> tuple[bool, str]:
+def is_valid_hero(hero: str, repo_root: str | None = None) -> bool:
+    h = hero.lower()
+    if h in VALID_HEROES:
+        return True
+    if repo_root:
+        spec_dir = os.path.join(resolve_state_dir(repo_root), "specialists")
+        if os.path.isfile(os.path.join(spec_dir, f"{h}.md")):
+            return True
+    return False
+
+
+def can_call_hero(
+    from_hero: str, to_hero: str, repo_root: str | None = None
+) -> tuple[bool, str]:
     """Enforce proper hierarchy: any Hero can call peers, lower tiers, or escalate to Lead/Commander."""
     fh, th = from_hero.lower(), to_hero.lower()
-    if fh not in VALID_HEROES or th not in VALID_HEROES:
+    if not is_valid_hero(fh, repo_root) or not is_valid_hero(th, repo_root):
         return False, f"Unknown hero in call: {fh} -> {th}"
     if fh == th:
         return False, "Hero cannot call itself"
@@ -174,6 +196,9 @@ class ToolResult:
     error_code: str | None = None
     retryable: bool = False
     truncated: bool = False
+    next_action: str | None = None
+    location: str | None = None
+    pagination: dict[str, Any] | None = None
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False)
@@ -276,11 +301,93 @@ def truncate_head_tail(
     )
 
 
+def _shannon_entropy(s: str) -> float:
+    if not s:
+        return 0.0
+    freq: dict[str, int] = {}
+    for ch in s:
+        freq[ch] = freq.get(ch, 0) + 1
+    n = len(s)
+    return -sum((c / n) * math.log2(c / n) for c in freq.values())
+
+
+def has_high_entropy_secret(text: str) -> list[str]:
+    """Detect high-entropy tokens near secret assignment keywords."""
+    hits: list[str] = []
+    ctx_re = re.compile(
+        r"(?i)(?:secret|token|password|passwd|api[_-]?key|auth|credential)\s*[:=]\s*['\"]?([A-Za-z0-9+/=_-]{20,})['\"]?"
+    )
+    for m in ctx_re.finditer(text):
+        tok = m.group(1)
+        if tok.startswith("[REDACTED"):
+            continue
+        is_hex = bool(re.fullmatch(r"[0-9a-fA-F]{32,}", tok))
+        ent = _shannon_entropy(tok)
+        if (is_hex and ent >= 3.0) or (not is_hex and ent >= 4.2):
+            hits.append(tok[:8] + "...")
+    return hits
+
+
 def redact_secrets(text: str) -> str:
     out = text
     for pat in SECRET_PATTERNS:
         out = pat.sub("[REDACTED_SECRET]", out)
     return out
+
+
+def get_hmac_key() -> bytes:
+    """Load or create out-of-band 32-byte HMAC key outside target repos."""
+    import tempfile
+
+    candidates = [
+        os.environ.get("AVENGERS_HMAC_KEY_PATH") or "",
+        os.path.expanduser("~/.config/avengers/hmac.key"),
+        os.path.join(tempfile.gettempdir(), f"avengers-hmac-{os.getuid()}.key"),
+    ]
+    for key_path in candidates:
+        if not key_path:
+            continue
+        if os.path.isfile(key_path):
+            try:
+                with open(key_path, "rb") as f:
+                    raw = f.read().strip()
+                if len(raw) >= 32:
+                    return raw[:32]
+            except OSError:
+                continue
+        try:
+            key_dir = os.path.dirname(key_path)
+            if not os.path.isdir(key_dir):
+                os.makedirs(key_dir, exist_ok=True)
+            key = secrets.token_hex(32).encode("ascii")
+            fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                os.write(fd, key)
+            finally:
+                os.close(fd)
+            return key[:32]
+        except OSError:
+            continue
+    raise OSError("Unable to read or create out-of-band HMAC key")
+
+
+def sign_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Attach out-of-band HMAC-SHA256 signature to a dict payload."""
+    body = {k: v for k, v in payload.items() if k != "hmac_sha256"}
+    canonical = json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    sig = hmac.new(get_hmac_key(), canonical, hashlib.sha256).hexdigest()
+    return {**body, "hmac_sha256": sig}
+
+
+def verify_payload(payload: dict[str, Any]) -> bool:
+    """Verify HMAC-SHA256 signature using constant-time comparison."""
+    sig = str(payload.get("hmac_sha256") or "")
+    if not sig:
+        return False
+    body = {k: v for k, v in payload.items() if k != "hmac_sha256"}
+    canonical = json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    expected = hmac.new(get_hmac_key(), canonical, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(sig, expected)
 
 
 def resolve_state_dir(repo_root: str) -> str:

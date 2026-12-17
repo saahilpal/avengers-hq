@@ -51,9 +51,9 @@ $ avengers run "Add multiply helper"
     "size": "tiny",
     "jarvis_calls": 1,
     "total_nodes": 1,
-    "selected_skills": ["tdd-synap-build", "python-craft"],
+    "selected_skills": ["tdd-build", "python-craft"],
     "verdict": "APPROVE",
-    "report": "Mission m-fc05941e (tiny): PASS.\nProof: avengers verify rc=0, avengers audit rc=0, avengers de-slop rc=0.\nSkills: tdd-synap-build, python-craft.\nUncertain: none. Decision needed: none."
+    "report": "Mission m-fc05941e (tiny): PASS.\nProof: avengers verify rc=0, avengers audit rc=0, avengers de-slop rc=0.\nSkills: tdd-build, python-craft.\nUncertain: none. Decision needed: none."
   }
 }
 ```
@@ -88,7 +88,7 @@ flowchart TD
 | `avengers gate <id> <impl> [checker]` | Run Tier 3 worker -> fresh-context independent review -> merge |
 | `avengers meeting <id> <kind> <agenda> [heroes]` | Run <=2-round chaired meeting and write minutes + owners |
 | `avengers board {list\|hash\|ready\|add\|done}` | DAG board with `flock` + SHA-256 CAS |
-| `avengers inbox {send\|list\|ack\|deliver} <hero>` | Typed Maildir inbox (`ask/answer/handoff/blocker/disagree/status`) + Fury escalation |
+| `avengers inbox {send\|list\|ack\|deliver} <hero>` | Typed Maildir inbox (`ask/answer/handoff/blocker/disagree/status`) + Cap escalation |
 | `avengers skill {index\|search\|list\|enable\|disable\|audit\|eval}` | 1-line startup index, mid-task search, frontmatter lint, A/B eval |
 | `avengers mcp {list\|health\|load}` | Inventory connected MCP servers, health-check, on-demand role-filtered load |
 | `avengers crawl <url> [hero]` | Optional `crawl4ai==0.9.6` plugin with SSRF block, cache, and quarantine |

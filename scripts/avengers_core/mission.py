@@ -2,8 +2,11 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from fnmatch import fnmatch
@@ -20,7 +23,8 @@ from .memory_coala import memory_op
 from .quarantine import safe_git_cmd
 from .research_crawl import crawl_and_cite, doctor_strange_verify
 from .review_gate import run_independent_review
-from .skills_mgr import _discover_hq_skills, get_skill_index, search_skills
+from .router import classify_mission, record_router_outcome
+from .skills_mgr import _discover_hq_skills, search_skills
 from .swarm import merge_worker, spawn_worker
 
 HERO_PATHS = {slug: info["path"] for slug, info in HERO_REGISTRY.items()}
@@ -45,71 +49,53 @@ def _jarvis_assist(hq_root: str, prompt: str) -> tuple[bool, str]:
 
 
 def classify_mission_size(prompt: str, tier: str = "auto") -> str:
-    if tier in {"tiny", "medium", "large"}:
-        return tier
-    low = prompt.lower()
-    if any(
-        k in low
-        for k in (
-            "parallel",
-            "fullstack",
-            "multi-service",
-            "rate limiter",
-            "security review",
-            "endpoint",
-        )
-    ):
-        return "large"
-    if any(
-        k in low
-        for k in (
-            "research",
-            "design",
-            "sqlite",
-            "wal",
-            "pooling",
-            "architecture",
-            "ui",
-            "form",
-            "a11y",
-        )
-    ):
-        return "medium"
-    return "tiny"
+    return classify_mission(prompt, tier=tier)["size"]
 
 
 def compile_context_capsule(
-    repo_root: str, hq_root: str, mission_id: str, node: dict
+    repo_root: str,
+    hq_root: str,
+    mission_id: str,
+    node: dict,
+    upstream_notes: str = "",
 ) -> str:
-    """Isolated Context Capsule: Hero .md + startup skill index + <=3 searched SKILL.md + top 5 CoALA memories."""
+    """Token-budgeted Context Capsule: explicit contract headers, upstream notes, matched skills, FTS5 memories."""
     state_dir = resolve_state_dir(repo_root)
     cap_dir = os.path.join(state_dir, "capsules", mission_id)
     os.makedirs(cap_dir, exist_ok=True)
     cap_path = os.path.join(cap_dir, f"{node['id']}.md")
 
     hero = node["hero"]
+    owned = ", ".join(node.get("owned_files", ["*"]))
+    limits = json.dumps(node.get("limits", {"max_steps": 8, "timeout_s": 120}))
     hero_rel = HERO_PATHS.get(hero, ".agents/forge/agents/thor.md")
     hero_full = os.path.join(hq_root, hero_rel)
-    parts = [f"# Context Capsule: {mission_id} / {node['id']} ({hero})\n"]
+    parts = [
+        f"# Context Capsule: {mission_id} / {node['id']} ({hero})",
+        f"Owned files: {owned}",
+        f"Limits: {limits}",
+        f"Done check: {node.get('done_check', 'avengers verify')}",
+        "",
+    ]
     if os.path.exists(hero_full):
         with open(hero_full, encoding="utf-8") as f:
-            parts.append(f.read()[:2500])
+            parts.append(f.read()[:1200])
 
-    idx = get_skill_index(hq_root)
-    parts.append(
-        "\n## Available Skills (Names + 1-Line)\n"
-        + "\n".join(f"- `{k}`: {v}" for k, v in idx.items())
-    )
+    if upstream_notes:
+        parts.append(f"\n## Upstream Handoff Notes\n{upstream_notes[:1200]}")
 
-    catalog = _discover_hq_skills(hq_root)
-    for sname in node.get("skills", [])[:3]:
+    catalog = _discover_hq_skills(hq_root, repo_root=repo_root)
+    for sname in node.get("skills", [])[:2]:
         sdir = catalog.get(sname)
         if sdir and os.path.exists(os.path.join(sdir, "SKILL.md")):
             with open(os.path.join(sdir, "SKILL.md"), encoding="utf-8") as f:
-                parts.append(f"\n## Loaded Skill: {sname}\n" + f.read()[:2000])
+                parts.append(f"\n## Loaded Skill: {sname}\n" + f.read()[:1500])
 
-    mem = memory_op(repo_root, "list", hero)
+    mem = memory_op(repo_root, "search", hero, content=node.get("goal", ""))
     entries = (mem.data or {}).get("entries", [])[:5]
+    if not entries:
+        mem = memory_op(repo_root, "list", hero)
+        entries = (mem.data or {}).get("entries", [])[:5]
     if entries:
         parts.append(
             "\n## Top CoALA Memories\n"
@@ -121,6 +107,32 @@ def compile_context_capsule(
     return cap_path
 
 
+def resolve_runner(live_llm: bool = False) -> str | None:
+    """Resolve a real execution runner: codex, claude, gemini, agy, or llm-loop."""
+    env_r = os.environ.get("AVENGERS_RUNNER", "").strip().lower()
+    if env_r == "llm-loop":
+        return "llm-loop"
+    if env_r in {"codex", "claude", "gemini", "agy"} and shutil.which(env_r):
+        return env_r
+    if live_llm:
+        return "llm-loop"
+    for cli in ("codex", "claude", "gemini", "agy"):
+        if shutil.which(cli):
+            return cli
+    wire_cfg = os.path.expanduser("~/.config/avengers/wire.json")
+    if os.path.isfile(wire_cfg):
+        return "llm-loop"
+    try:
+        with urllib.request.urlopen(
+            "http://127.0.0.1:11434/api/tags", timeout=0.5
+        ) as resp:
+            if resp.status == 200:
+                return "llm-loop"
+    except (OSError, urllib.error.URLError):
+        pass
+    return None
+
+
 def _make_node(
     nid: str,
     hero: str,
@@ -129,7 +141,8 @@ def _make_node(
     context: str,
     skills: list[str],
     depends_on: list[str],
-    cmd: str = "python3 -c 'print(\"node_done\")'",
+    cmd: str = "",
+    max_steps: int = 8,
 ) -> dict:
     return {
         "id": nid,
@@ -140,9 +153,9 @@ def _make_node(
         "owned_files": ["*"],
         "tools": ["git", "python3", "verify"],
         "skills": skills,
-        "limits": {"max_steps": 12, "timeout_s": 120},
+        "limits": {"max_steps": max_steps, "timeout_s": 120},
         "done_check": "avengers verify",
-        "report_to": "fury",
+        "report_to": "cap",
         "cmd": cmd,
         "depends_on": depends_on,
         "status": "pending",
@@ -157,16 +170,14 @@ def plan_mission_dag(
     tier: str = "auto",
 ) -> dict:
     mid = mission_id or f"m-{uuid.uuid4().hex[:8]}"
-    size = classify_mission_size(prompt, tier=tier)
-    srch = search_skills(repo_root, hq_root, prompt, hero="fury", top_k=3)
+    cls = classify_mission(prompt, tier=tier)
+    size = cls["size"]
+    srch = search_skills(repo_root, hq_root, prompt, hero="cap", top_k=3)
     picked_skills = (srch.data or {}).get("selected") or [
-        "tdd-synap-build",
+        "tdd-build",
         "python-craft",
     ]
-    low = prompt.lower()
-    is_ui = any(
-        k in low for k in ("ui", "frontend", "react", "form", "a11y", "design", "css")
-    )
+    is_ui = cls["is_ui"]
 
     if size == "tiny":
         nodes = [
@@ -191,6 +202,7 @@ def plan_mission_dag(
                 "Design plan",
                 picked_skills,
                 [],
+                max_steps=4,
             ),
             _make_node(
                 "n2",
@@ -200,6 +212,7 @@ def plan_mission_dag(
                 "Worktree impl",
                 picked_skills,
                 ["n1"],
+                max_steps=8,
             ),
         ]
     else:
@@ -212,6 +225,7 @@ def plan_mission_dag(
                 "Product spec",
                 picked_skills,
                 [],
+                max_steps=4,
             ),
             _make_node(
                 "n2",
@@ -221,6 +235,7 @@ def plan_mission_dag(
                 "Architecture",
                 picked_skills,
                 ["n1"],
+                max_steps=4,
             ),
             _make_node(
                 "n3",
@@ -230,6 +245,7 @@ def plan_mission_dag(
                 "Risk check",
                 picked_skills,
                 ["n1"],
+                max_steps=4,
             ),
             _make_node(
                 "n4",
@@ -239,6 +255,7 @@ def plan_mission_dag(
                 "Worktree impl",
                 picked_skills,
                 ["n2", "n3"],
+                max_steps=8,
             ),
         ]
     return {
@@ -302,6 +319,10 @@ def run_mission(
 
     mid = dag["mission_id"]
     size = dag["size"]
+    if "base_head" not in dag:
+        dag["base_head"] = (
+            safe_git_cmd(repo_root, "rev-parse", "HEAD").stdout.strip() or "HEAD"
+        )
     jarvis_calls = 0
 
     # 1. INTAKE
@@ -346,7 +367,7 @@ def run_mission(
         if not ok_t:
             return ToolResult(ok=False, error_code="STAGE_SKIPPED", data=msg_t)
         participants = sorted(
-            {n["hero"] for n in dag["nodes"]} | {"fury", "daredevil", "wong"}
+            {n["hero"] for n in dag["nodes"]} | {"cap", "daredevil", "wong"}
         )
         run_meeting(
             repo_root,
@@ -448,33 +469,30 @@ def run_mission(
                     "skills": node.get("skills", ["python-craft"]),
                     "limits": node.get("limits", {"max_steps": 10, "timeout_s": 120}),
                     "done_check": node.get("done_check", "avengers verify"),
-                    "report_to": node.get("report_to", "fury"),
+                    "report_to": node.get("report_to", "cap"),
                     "cmd": cmd,
                 }
-                ok_c, errs = validate_assignment(assignment)
-                if not ok_c:
-                    return (
-                        node,
-                        ToolResult(
-                            ok=False, error_code="CONTRACT_VALIDATION_FAILED", data=errs
-                        ),
-                        None,
-                    )
                 node["capsule"] = compile_context_capsule(repo_root, hq_root, mid, node)
-                if (
+                if not cmd or (
                     live_llm
                     and node["id"] not in (node_cmds or {})
                     and node["hero"] in {"thor", "stark", "shuri"}
                 ):
                     import shlex
 
+                    runner = resolve_runner(live_llm=live_llm)
+                    if not runner:
+                        return (
+                            node,
+                            ToolResult(
+                                ok=False,
+                                error_code="NO_REAL_RUNNER_AVAILABLE",
+                                data="No real runner (codex, claude, gemini, agy, or wired LLM) available.",
+                            ),
+                            None,
+                        )
                     worker_mod = os.path.join(
                         hq_root, "scripts/avengers_core/worker_exec.py"
-                    )
-                    cmd = (
-                        f"env PYTHONPATH={shlex.quote(os.path.join(hq_root, 'scripts'))} "
-                        f"{shlex.quote(sys.executable)} -m avengers_core.worker_exec . "
-                        f"{shlex.quote(node['capsule'])} {shlex.quote(node.get('goal', dag['prompt']))}"
                     )
                     if not os.path.isfile(worker_mod):
                         return (
@@ -484,6 +502,23 @@ def run_mission(
                             ),
                             None,
                         )
+                    allow_noop_flag = " --allow-noop" if node["hero"] != "thor" else ""
+                    cmd = (
+                        f"env PYTHONPATH={shlex.quote(os.path.join(hq_root, 'scripts'))} "
+                        f"{shlex.quote(sys.executable)} -m avengers_core.worker_exec . "
+                        f"{shlex.quote(node['capsule'])} {shlex.quote(node.get('goal', dag['prompt']))} "
+                        f"{shlex.quote(runner)}{allow_noop_flag}"
+                    )
+                    assignment["cmd"] = cmd
+                ok_c, errs = validate_assignment(assignment)
+                if not ok_c:
+                    return (
+                        node,
+                        ToolResult(
+                            ok=False, error_code="CONTRACT_VALIDATION_FAILED", data=errs
+                        ),
+                        None,
+                    )
                 sp = spawn_worker(
                     repo_root, assignment["task_id"], cmd, assignment=assignment
                 )
@@ -530,7 +565,7 @@ def run_mission(
                     send_typed_message(
                         repo_root,
                         node["hero"],
-                        "fury",
+                        "cap",
                         "blocker",
                         node["id"],
                         f"Node {node['id']} blocked.",
@@ -551,7 +586,14 @@ def run_mission(
                     if first_err is None:
                         first_err = err_res
                     continue
-                mg = merge_worker(repo_root, info["task_id"], require_review=True)
+                mg = merge_worker(
+                    repo_root,
+                    info["task_id"],
+                    require_review=True,
+                    allow_noop=(
+                        node["id"] in (node_cmds or {}) or node["hero"] != "thor"
+                    ),
+                )
                 if not mg.ok:
                     node["status"] = "failed"
                     _save_mission(state_dir, dag)
@@ -561,7 +603,7 @@ def run_mission(
                 send_typed_message(
                     repo_root,
                     node["hero"],
-                    "fury",
+                    "cap",
                     "handoff",
                     node["id"],
                     f"Completed {node['id']}",
@@ -592,10 +634,26 @@ def run_mission(
         if not ok_t:
             return ToolResult(ok=False, error_code="STAGE_SKIPPED", data=msg_t)
         impl_hero = dag["nodes"][-1]["hero"]
+        cls_info = classify_mission(dag["prompt"], tier=size)
+        rev_hero = cls_info["reviewer_hero"]
         rev = run_independent_review(
-            repo_root, hq_root, mid, impl_hero=impl_hero, reviewer_hero="daredevil"
+            repo_root,
+            hq_root,
+            mid,
+            impl_hero=impl_hero,
+            reviewer_hero=rev_hero,
+            base_ref=dag.get("base_head", "HEAD~1"),
         )
         dag["review"] = rev.data
+        record_router_outcome(
+            repo_root,
+            dag.get("selected_skills", []),
+            hero=impl_hero,
+            domain="ui"
+            if cls_info["is_ui"]
+            else ("security" if cls_info["is_security"] else "general"),
+            reward=1.0 if rev.ok else 0.0,
+        )
         if not rev.ok:
             memory_op(
                 repo_root,
@@ -626,8 +684,8 @@ def run_mission(
             problems="none",
             next_step="Report to human boss",
         )
-        memory_op(repo_root, "add", "fury", f"Mission {mid} ({size}) passed review.")
-        for h in sorted({n["hero"] for n in dag["nodes"]} | {"fury"}):
+        memory_op(repo_root, "add", "cap", f"Mission {mid} ({size}) passed review.")
+        for h in sorted({n["hero"] for n in dag["nodes"]} | {"cap"}):
             memory_op(repo_root, "prune", h)
         append_event(repo_root, mid, "DEBRIEF", "STAGE_COMPLETED")
         completed_stages.add("DEBRIEF")

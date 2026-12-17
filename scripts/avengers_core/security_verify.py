@@ -10,8 +10,11 @@ import subprocess
 from .contracts import (
     SECRET_PATTERNS,
     ToolResult,
+    has_high_entropy_secret,
     resolve_state_dir,
+    sign_payload,
     truncate_head_tail,
+    verify_payload,
 )
 from .quarantine import BIDI_ZW_RE, safe_git_cmd, safe_rel_path
 
@@ -46,7 +49,10 @@ def sha256_file(path: str) -> str:
 def cmd_audit(repo_root: str) -> ToolResult:
     findings = []
     for rel_mcp in MCP_FILES:
-        mcp_path = os.path.join(repo_root, rel_mcp)
+        try:
+            mcp_path = safe_rel_path(repo_root, rel_mcp, allow_state=True)
+        except ValueError:
+            continue
         if os.path.isfile(mcp_path) and not os.path.islink(mcp_path):
             try:
                 with open(mcp_path, encoding="utf-8", errors="ignore") as f:
@@ -78,21 +84,45 @@ def cmd_audit(repo_root: str) -> ToolResult:
                     }
                 )
 
+    skip_exts = (
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".webp",
+        ".ico",
+        ".woff",
+        ".woff2",
+        ".pdf",
+        ".db",
+        ".sqlite",
+        ".pyc",
+    )
     for root, dirs, files in os.walk(repo_root, followlinks=False):
         dirs[:] = [
             d
             for d in dirs
             if d not in {".git", ".worktrees", ".synap", "node_modules", "__pycache__"}
+            and not os.path.islink(os.path.join(root, d))
         ]
         for fn in files:
             low = fn.lower()
-            if not (low.endswith(SENSITIVE_EXTS) or low.startswith(".env")):
+            if low.endswith(skip_exts):
                 continue
             p = os.path.join(root, fn)
             if os.path.islink(p):
                 continue
+            try:
+                if os.path.getsize(p) > 512_000:
+                    continue
+            except OSError:
+                continue
             rel = os.path.relpath(p, repo_root)
             try:
+                with open(p, "rb") as bf:
+                    sample = bf.read(1024)
+                if b"\x00" in sample:
+                    continue
                 with open(p, encoding="utf-8", errors="ignore") as f:
                     content = f.read()
             except OSError:
@@ -114,6 +144,14 @@ def cmd_audit(repo_root: str) -> ToolResult:
                             "issue": f"Potential hardcoded secret ({pat.pattern[:24]})",
                         }
                     )
+            for ent_hit in has_high_entropy_secret(content):
+                findings.append(
+                    {
+                        "severity": "CRITICAL",
+                        "file": rel,
+                        "issue": f"High-entropy secret candidate ({ent_hit})",
+                    }
+                )
 
     ok = not any(f["severity"] in {"CRITICAL", "HIGH"} for f in findings)
     return ToolResult(
@@ -132,14 +170,27 @@ def freeze_tests(repo_root: str, paths: list[str]) -> ToolResult:
         if os.path.isfile(full):
             frozen[rel] = sha256_file(full)
     out_path = os.path.join(state_dir, ".frozen-tests.json")
+    signed = sign_payload({"hashes": frozen})
     with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(frozen, f, indent=2)
+        json.dump(signed, f, indent=2)
     return ToolResult(ok=True, data={"frozen": frozen, "path": out_path})
+
+
+def _is_trivial_assert(node: ast.Assert) -> bool:
+    test = node.test
+    if isinstance(test, ast.Constant) and bool(test.value):
+        return True
+    return bool(
+        isinstance(test, ast.Compare)
+        and isinstance(test.left, ast.Constant)
+        and len(test.comparators) == 1
+        and isinstance(test.comparators[0], ast.Constant)
+    )
 
 
 def _node_has_assertion(node: ast.AST) -> bool:
     for n in ast.walk(node):
-        if isinstance(n, ast.Assert):
+        if isinstance(n, ast.Assert) and not _is_trivial_assert(n):
             return True
         if (
             isinstance(n, ast.Call)
@@ -155,7 +206,7 @@ def _check_python_test_ratchet(path: str) -> list[str]:
     with open(path, encoding="utf-8", errors="ignore") as f:
         txt = f.read()
     if re.search(
-        r"#\s*(?:ruff:\s*)?noqa\b|pytest\.mark\.(?:skip|xfail)|@unittest\.skip|pytest\.skip\(",
+        r"#\s*(?:ruff:\s*)?noqa\b|pytest\.mark\.(?:skip|xfail)|@unittest\.skip|pytest\.skip\(|unittest\.SkipTest|pytest\.importorskip\(",
         txt,
     ):
         issues.append(f"{path}: suppression/skip marker added (# noqa / skip / xfail)")
@@ -175,17 +226,27 @@ def _check_python_test_ratchet(path: str) -> list[str]:
     return issues
 
 
-def check_frozen_and_ratchet(repo_root: str) -> ToolResult:
+def check_frozen_and_ratchet(repo_root: str, base_ref: str = "HEAD~1") -> ToolResult:
     state_dir = resolve_state_dir(repo_root)
     frozen_path = os.path.join(state_dir, ".frozen-tests.json")
     if os.path.exists(frozen_path):
         try:
             with open(frozen_path, encoding="utf-8") as f:
-                frozen = json.load(f)
+                raw_frozen = json.load(f)
         except (OSError, json.JSONDecodeError):
             return ToolResult(
                 ok=False, error_code="SPEC_CONFLICT", data="Corrupt .frozen-tests.json"
             )
+        if isinstance(raw_frozen, dict) and "hashes" in raw_frozen:
+            if not verify_payload(raw_frozen):
+                return ToolResult(
+                    ok=False,
+                    error_code="SPEC_CONFLICT",
+                    data="Tampered .frozen-tests.json HMAC signature",
+                )
+            frozen = raw_frozen["hashes"]
+        else:
+            frozen = raw_frozen
         for rel, expected_hash in frozen.items():
             try:
                 full = safe_rel_path(repo_root, rel)
@@ -202,9 +263,13 @@ def check_frozen_and_ratchet(repo_root: str) -> ToolResult:
     for line in safe_git_cmd(repo_root, "status", "--porcelain").stdout.splitlines():
         if len(line) > 3:
             changed_files.add(line[3:].strip().strip('"').split(" -> ")[-1].strip('"'))
-    if safe_git_cmd(repo_root, "rev-parse", "--verify", "HEAD~1").returncode == 0:
+    if safe_git_cmd(repo_root, "rev-parse", "--verify", base_ref).returncode == 0:
+        mb = safe_git_cmd(repo_root, "merge-base", base_ref, "HEAD")
+        diff_base = (
+            mb.stdout.strip() if mb.returncode == 0 and mb.stdout.strip() else base_ref
+        )
         diff_lines = safe_git_cmd(
-            repo_root, "diff", "--name-only", "HEAD~1..HEAD"
+            repo_root, "diff", "--name-only", f"{diff_base}..HEAD"
         ).stdout.splitlines()
     else:
         diff_lines = safe_git_cmd(

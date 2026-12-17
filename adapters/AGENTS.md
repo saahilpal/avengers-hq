@@ -6,7 +6,7 @@ Every Hero on this team is a living specialist with pride in their craft. Never 
 
 ## Repo Layout & Weapons
 - **Repo HQ State:** `.hq/` (`board.md`, `meeting.md`, `log.md`, `constitution.md`, `inbox/`, `memory/<hero>.md`, `heroes/`).
-- **Department Weapons:** `.agents/skills/` (`fury-command`, `primary-source-recon`, `frozen-prd-spec`, `ui-craft-a11y`, `tdd-synap-build`, `adversarial-redteam`, `coala-memory-ops`, `assurance-veto-gate`).
+- **Department Weapons:** `.agents/skills/` (`cap-command`, `primary-source-recon`, `frozen-prd-spec`, `ui-craft-a11y`, `tdd-build`, `adversarial-redteam`, `coala-memory-ops`, `assurance-veto-gate`).
 
 ## Mandatory Mission Gate (Before Editing Code)
 1. **Boot & Map:** Run `avengers boot` and `avengers map` before broad reads.
@@ -14,5 +14,5 @@ Every Hero on this team is a living specialist with pride in their craft. Never 
 3. **Board Lock:** Lock the mission on `.hq/board.md` (`avengers board add ...`) and post kickoff in `.hq/meeting.md`.
 4. **Parallel Hero Dispatch:** Dispatch **Iron Man** & **Thor** (Forge), **Shuri** & **Scarlet Witch** (Design), **Spider-Man** & **Doctor Strange** (Research), **Loki**/**Black Widow**/**Punisher** (Chaos) in parallel, and **Jarvis-Lite** (`avengers intern`) for `low`-tier boilerplate.
 5. **Assurance Veto Gate (`Daredevil`, `Hawkeye`, `Black Panther`):** Run `avengers verify` and verify raw command/test output after the final edit. Never fake or skip checks.
-6. **Quit & Memory:** Mark `.hq/board.md` `done`, log in `.hq/meeting.md` & `.hq/log.md`, and update `.hq/memory/fury.md` (`hooks/stop.sh`).
+6. **Quit & Memory:** Mark `.hq/board.md` `done`, log in `.hq/meeting.md` & `.hq/log.md`, and update `.hq/memory/cap.md` (`hooks/stop.sh cap`).
 <!-- AVENGERS-HQ:END -->

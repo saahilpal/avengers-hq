@@ -1,26 +1,27 @@
 ---
 name: api-design-contracts
-description: Design versioned REST/GraphQL/gRPC APIs with idempotency keys, cursor pagination, rate limits, and typed error envelopes.
+description: Design versioned REST/RPC API endpoints with typed request/response schemas, idempotency keys, cursor pagination, and explicit error envelopes.
 ---
 
 # api-design-contracts
 
 ## When to Use
-Designing or changing HTTP/RPC endpoints, request/response schemas, or webhook handlers.
+Designing or modifying HTTP, REST, JSON-RPC, or CLI-to-service contracts.
 
 ## When Not to Use
-Internal pure-Python helper functions with no network/API boundary.
+Internal pure-function refactors with no external boundary or schema change.
 
 ## Steps
-1. **Define request/response schemas, status codes, and typed error envelopes first.** *Why:* Prevents breaking clients mid-build.
-2. **Require idempotency keys on non-idempotent POST/payment mutations.** *Why:* Prevents duplicate charges or writes on retries.
-3. **Use cursor pagination and explicit rate-limit headers on list endpoints.** *Why:* Prevents OOM and thundering-herd outages.
+1. Lock typed input/output schemas and error codes (`ok`, `error_code`, `data`, `retryable`) before coding.
+2. Enforce validation at boundaries (`400`/`422` on invalid input) instead of silent coercion.
+3. Require idempotency keys for state-changing retries and cursor pagination for list endpoints.
+4. Add contract tests covering valid payloads, missing fields, auth boundaries, and duplicate retries.
 
 ## Common Mistakes
-Returning raw 500 stack traces; using offset pagination on large mutable tables.
+- Returning `200 OK` with empty data or swallowing errors silently (why: callers cannot tell failure from empty results).
 
 ## How to Check
-Contract tests verify schema, 4xx error codes, and idempotent retries.
+Run contract tests and verify schema + error codes match the frozen spec.
 
 ## Example
-Add `Idempotency-Key` check on `POST /v1/charges` and test duplicate replay.
+POST `/v1/missions` rejects missing `prompt` with `INVALID_ARGS` and deduplicates repeated `Idempotency-Key` headers.

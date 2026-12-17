@@ -12,7 +12,12 @@ import subprocess
 import time
 from collections import deque
 
-from .contracts import ToolResult, resolve_state_dir, validate_assignment
+from .contracts import (
+    ToolResult,
+    resolve_state_dir,
+    validate_assignment,
+    verify_payload,
+)
 from .quarantine import safe_git_cmd
 
 HARNESS_PRESETS = {
@@ -80,22 +85,23 @@ def _copy_worktreeinclude(repo_root: str, wt_path: str) -> None:
 
 
 def _kill_pg(proc: subprocess.Popen) -> None:
-    if proc.poll() is not None:
-        return
     try:
-        os.killpg(proc.pid, signal.SIGTERM)
-    except (ProcessLookupError, PermissionError):
-        proc.terminate()
+        pgid = os.getpgid(proc.pid)
+        os.killpg(pgid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError, OSError):
+        if proc.poll() is None:
+            proc.terminate()
         return
     deadline = time.time() + 5.0
     while time.time() < deadline:
         if proc.poll() is not None:
-            return
+            break
         time.sleep(0.1)
     try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        proc.kill()
+        os.killpg(pgid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        if proc.poll() is None:
+            proc.kill()
 
 
 def spawn_worker(
@@ -120,17 +126,19 @@ def spawn_worker(
                 },
             )
 
+    wt_lock = os.path.join(resolve_state_dir(repo_root), ".worktree.lock")
+    os.makedirs(os.path.dirname(wt_lock), exist_ok=True)
     wt_dir = os.path.join(repo_root, ".worktrees", task_id)
     branch = f"swarm/{task_id}"
-    if not os.path.exists(wt_dir):
-        if safe_git_cmd(repo_root, "rev-parse", "--verify", branch).returncode == 0:
-            r = safe_git_cmd(repo_root, "worktree", "add", wt_dir, branch)
-        else:
-            r = safe_git_cmd(repo_root, "worktree", "add", "-b", branch, wt_dir)
-        if r.returncode != 0:
-            return ToolResult(
-                ok=False, error_code="WORKTREE_FAILED", data=r.stderr.strip()
-            )
+    with open(wt_lock, "a+", encoding="utf-8") as wlf:
+        fcntl.flock(wlf, fcntl.LOCK_EX)
+        safe_git_cmd(repo_root, "worktree", "prune")
+        if not os.path.exists(wt_dir):
+            r = safe_git_cmd(repo_root, "worktree", "add", "-B", branch, wt_dir, "HEAD")
+            if r.returncode != 0:
+                return ToolResult(
+                    ok=False, error_code="WORKTREE_FAILED", data=r.stderr.strip()
+                )
     _copy_worktreeinclude(repo_root, wt_dir)
 
     try:
@@ -140,7 +148,7 @@ def spawn_worker(
     if not cmd_parts:
         return ToolResult(ok=False, error_code="SPAWN_FAILED", data="Empty command")
 
-    with open(_leases_lock_path(repo_root), "w", encoding="utf-8") as lf:
+    with open(_leases_lock_path(repo_root), "a+", encoding="utf-8") as lf:
         fcntl.flock(lf, fcntl.LOCK_EX)
         leases = _load_leases(repo_root)
         used_ports = {w.get("port", 0) for w in leases["workers"].values()}
@@ -263,7 +271,10 @@ def spawn_worker(
 
 
 def merge_worker(
-    repo_root: str, task_id: str, require_review: bool = False
+    repo_root: str,
+    task_id: str,
+    require_review: bool = False,
+    allow_noop: bool = True,
 ) -> ToolResult:
     branch = f"swarm/{task_id}"
     branch_sha = safe_git_cmd(repo_root, "rev-parse", branch).stdout.strip()
@@ -290,6 +301,7 @@ def merge_worker(
         if (
             receipt.get("verdict") != "APPROVE"
             or receipt.get("commit_sha") != branch_sha
+            or ("hmac_sha256" in receipt and not verify_payload(receipt))
         ):
             return ToolResult(
                 ok=False,
@@ -305,6 +317,12 @@ def merge_worker(
             repo_root, "rev-list", "--count", f"HEAD..{branch}"
         ).stdout.strip()
         if ahead == "0":
+            if not allow_noop:
+                return ToolResult(
+                    ok=False,
+                    error_code="EMPTY_DIFF_FAIL",
+                    data=f"Branch {branch} has 0 commits ahead of HEAD.",
+                )
             return ToolResult(ok=True, data={"status": "NO_OP", "branch": branch})
 
         r = safe_git_cmd(repo_root, "merge", "--no-commit", "--no-ff", branch)

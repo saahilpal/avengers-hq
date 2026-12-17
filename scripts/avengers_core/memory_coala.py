@@ -8,10 +8,12 @@ import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
 
-from .contracts import ToolResult, resolve_state_dir
-from .quarantine import safe_git_cmd, safe_rel_path
+from .contracts import ToolResult, redact_secrets, resolve_state_dir
+from .quarantine import quarantine_untrusted_text, safe_git_cmd, safe_rel_path
 
 VALID_LAYERS = {"Semantic", "Episodic", "Procedural"}
+_HALF_LIFE_BY_LAYER = {"Episodic": 30.0, "Procedural": 60.0, "Semantic": 90.0}
+_TTL_BY_LAYER = {"Episodic": 90, "Procedural": 180, "Semantic": 365}
 
 
 def _db_path(repo_root: str) -> str:
@@ -39,7 +41,11 @@ def _connect(repo_root: str) -> sqlite3.Connection:
             valid_from TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'active',
             promote_to_hook INTEGER NOT NULL DEFAULT 0,
-            supersedes INTEGER
+            supersedes INTEGER,
+            valid_to TEXT DEFAULT '',
+            superseded_by INTEGER,
+            ttl_days INTEGER DEFAULT 90,
+            topic_key TEXT DEFAULT ''
         )
         """
     )
@@ -48,6 +54,37 @@ def _connect(repo_root: str) -> sqlite3.Connection:
         conn.execute("ALTER TABLE memories ADD COLUMN target_file TEXT DEFAULT ''")
     if "supersedes" not in cols:
         conn.execute("ALTER TABLE memories ADD COLUMN supersedes INTEGER")
+    if "valid_to" not in cols:
+        conn.execute("ALTER TABLE memories ADD COLUMN valid_to TEXT DEFAULT ''")
+    if "superseded_by" not in cols:
+        conn.execute("ALTER TABLE memories ADD COLUMN superseded_by INTEGER")
+    if "ttl_days" not in cols:
+        conn.execute("ALTER TABLE memories ADD COLUMN ttl_days INTEGER DEFAULT 90")
+    if "topic_key" not in cols:
+        conn.execute("ALTER TABLE memories ADD COLUMN topic_key TEXT DEFAULT ''")
+    conn.executescript(
+        """
+        CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
+            content, target_file, topic_key,
+            content='memories', content_rowid='id',
+            tokenize='porter unicode61'
+        );
+        CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
+            INSERT INTO memories_fts(rowid, content, target_file, topic_key)
+            VALUES (new.id, new.content, COALESCE(new.target_file, ''), COALESCE(new.topic_key, ''));
+        END;
+        CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
+            INSERT INTO memories_fts(memories_fts, rowid, content, target_file, topic_key)
+            VALUES ('delete', old.id, old.content, COALESCE(old.target_file, ''), COALESCE(old.topic_key, ''));
+        END;
+        CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE ON memories BEGIN
+            INSERT INTO memories_fts(memories_fts, rowid, content, target_file, topic_key)
+            VALUES ('delete', old.id, old.content, COALESCE(old.target_file, ''), COALESCE(old.topic_key, ''));
+            INSERT INTO memories_fts(rowid, content, target_file, topic_key)
+            VALUES (new.id, new.content, COALESCE(new.target_file, ''), COALESCE(new.topic_key, ''));
+        END;
+        """
+    )
     conn.commit()
     return conn
 
@@ -139,16 +176,65 @@ def memory_op(
                 error_code="EMPTY_CONTENT",
                 data="Memory content cannot be empty",
             )
+        clean_content = redact_secrets(
+            quarantine_untrusted_text(content)["sanitized_text"]
+        )
+        ttl_days = _TTL_BY_LAYER.get(layer, 90)
+        new_toks = set(re.findall(r"[a-z0-9]{2,}", clean_content.lower()))
+        neg_words = {"never", "avoid", "disable", "not", "forbid", "ban", "false"}
+        new_neg = bool(new_toks & neg_words)
         with closing(_connect(repo_root)) as conn:
-            if supersedes_id is not None:
-                conn.execute(
-                    "UPDATE memories SET status='superseded' WHERE id=? AND hero=?",
-                    (supersedes_id, hero),
-                )
-            conn.execute(
-                "INSERT INTO memories (hero, layer, content, score, corrections, anchor_commit, ast_hash, target_file, valid_from, supersedes) VALUES (?, ?, ?, 0.8, 0, ?, ?, ?, ?, ?)",
-                (hero, layer, content, commit, ahash, target_file, now, supersedes_id),
+            auto_super = supersedes_id
+            if auto_super is None:
+                cands = conn.execute(
+                    "SELECT id, content, score FROM memories WHERE hero=? AND layer=? AND status='active' ORDER BY id DESC LIMIT 10",
+                    (hero, layer),
+                ).fetchall()
+                for cid, ctxt, cscore in cands:
+                    old_toks = set(re.findall(r"[a-z0-9]{2,}", ctxt.lower()))
+                    union = new_toks | old_toks
+                    jacc = (len(new_toks & old_toks) / len(union)) if union else 0.0
+                    old_neg = bool(old_toks & neg_words)
+                    if jacc >= 0.85 and new_neg == old_neg:
+                        refreshed = min(1.0, round(max(float(cscore), 0.8) + 0.05, 2))
+                        conn.execute(
+                            "UPDATE memories SET valid_from=?, anchor_commit=?, score=? WHERE id=?",
+                            (now, commit, refreshed, cid),
+                        )
+                        conn.commit()
+                        path = compile_markdown(repo_root, hero)
+                        return ToolResult(
+                            ok=True,
+                            data={
+                                "hero": hero,
+                                "compiled": path,
+                                "anchor_commit": commit,
+                                "refreshed_id": cid,
+                            },
+                        )
+                    if jacc >= 0.45 and new_neg != old_neg:
+                        auto_super = cid
+                        break
+            cur = conn.execute(
+                "INSERT INTO memories (hero, layer, content, score, corrections, anchor_commit, ast_hash, target_file, valid_from, supersedes, ttl_days) VALUES (?, ?, ?, 0.8, 0, ?, ?, ?, ?, ?, ?)",
+                (
+                    hero,
+                    layer,
+                    clean_content,
+                    commit,
+                    ahash,
+                    target_file,
+                    now,
+                    auto_super,
+                    ttl_days,
+                ),
             )
+            new_id = cur.lastrowid
+            if auto_super is not None:
+                conn.execute(
+                    "UPDATE memories SET status='superseded', valid_to=?, superseded_by=? WHERE id=? AND hero=?",
+                    (now, new_id, auto_super, hero),
+                )
             conn.commit()
         path = compile_markdown(repo_root, hero)
         return ToolResult(
@@ -200,7 +286,10 @@ def memory_op(
         )
 
     if sub == "prune":
+        import math
+
         stale_count = 0
+        now_dt = datetime.now(UTC)
         with closing(_connect(repo_root)) as conn:
             if target_file:
                 cur_hash = _ast_hash(os.path.join(repo_root, target_file))
@@ -211,11 +300,31 @@ def memory_op(
                 stale_count = cur.rowcount
             else:
                 rows = conn.execute(
-                    "SELECT id, target_file, ast_hash FROM memories WHERE hero=? AND target_file!='' AND status='active'",
+                    "SELECT id, layer, target_file, ast_hash, valid_from, score, promote_to_hook, ttl_days FROM memories WHERE hero=? AND status='active'",
                     (hero,),
                 ).fetchall()
-                for mid, tf, old_h in rows:
-                    if old_h and _ast_hash(os.path.join(repo_root, tf)) != old_h:
+                for mid, lyr, tf, old_h, vf, sc, prom, ttl_d in rows:
+                    if tf and old_h and _ast_hash(os.path.join(repo_root, tf)) != old_h:
+                        conn.execute(
+                            "UPDATE memories SET status='stale' WHERE id=?", (mid,)
+                        )
+                        stale_count += 1
+                        continue
+                    try:
+                        age_days = max(
+                            0.0,
+                            (
+                                now_dt
+                                - datetime.strptime(vf, "%Y-%m-%d").replace(tzinfo=UTC)
+                            ).total_seconds()
+                            / 86400.0,
+                        )
+                    except ValueError:
+                        age_days = 0.0
+                    hl = _HALF_LIFE_BY_LAYER.get(lyr, 30.0)
+                    eff = float(sc) * math.exp(-math.log(2.0) * age_days / hl)
+                    ttl_lim = int(ttl_d or _TTL_BY_LAYER.get(lyr, 90))
+                    if not prom and (age_days > ttl_lim or eff < 0.20):
                         conn.execute(
                             "UPDATE memories SET status='stale' WHERE id=?", (mid,)
                         )
@@ -233,12 +342,24 @@ def memory_op(
         return ToolResult(ok=True, data={"hero": hero, "entries": rows})
 
     if sub == "search":
-        q = f"%{content.lower()}%"
+        toks = re.findall(r"[a-z0-9]{2,}", content.lower())
+        fq = " OR ".join(f'"{t}"' for t in toks[:12])
         with closing(_connect(repo_root)) as conn:
-            rows = conn.execute(
-                "SELECT id, layer, content, score, target_file FROM memories WHERE hero=? AND status='active' AND (LOWER(content) LIKE ? OR LOWER(target_file) LIKE ?) ORDER BY score DESC, id DESC LIMIT 20",
-                (hero, q, q),
-            ).fetchall()
+            rows = []
+            if fq:
+                try:
+                    rows = conn.execute(
+                        "SELECT m.id, m.layer, m.content, m.score, m.target_file FROM memories_fts f JOIN memories m ON m.id = f.rowid WHERE memories_fts MATCH ? AND m.hero=? AND m.status='active' ORDER BY (0.65 * (ABS(bm25(memories_fts)) / (1.0 + ABS(bm25(memories_fts)))) + 0.35 * m.score) DESC, m.id DESC LIMIT 20",
+                        (fq, hero),
+                    ).fetchall()
+                except sqlite3.OperationalError:
+                    rows = []
+            if not rows:
+                q = f"%{content.lower()}%"
+                rows = conn.execute(
+                    "SELECT id, layer, content, score, target_file FROM memories WHERE hero=? AND status='active' AND (LOWER(content) LIKE ? OR LOWER(target_file) LIKE ?) ORDER BY score DESC, id DESC LIMIT 20",
+                    (hero, q, q),
+                ).fetchall()
         return ToolResult(
             ok=True, data={"hero": hero, "query": content, "entries": rows}
         )

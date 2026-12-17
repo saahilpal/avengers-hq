@@ -1,26 +1,27 @@
 ---
 name: performance-profiling
-description: Profile CPU, memory, latency bottlenecks, N+1 queries, and caching with before/after benchmarks.
+description: Profile CPU/memory hotspots, eliminate N+1 SQL queries, split bundles, and verify before/after benchmarks. Do NOT use before correctness tests pass.
 ---
 
 # performance-profiling
 
 ## When to Use
-Optimizing slow endpoints, loops, database queries, or local LLM latency.
+Optimizing slow endpoints, high memory usage, database bottlenecks, or large client bundles.
 
 ## When Not to Use
-Premature micro-optimizing code that has never been measured.
+Premature micro-optimization before correctness and tests pass.
 
 ## Steps
-1. **Measure baseline latency/memory (`cProfile`, `time`, `EXPLAIN QUERY PLAN`) before editing.** *Why:* Never guess where time goes.
-2. **Fix the biggest bottleneck first (N+1 queries, repeated disk reads, oversized models).** *Why:* In-process caching beats micro-tweaks.
-3. **Re-measure after the edit and verify correctness tests still pass.** *Why:* Speedups that break behavior are regressions.
+1. Measure baseline latency/CPU/memory with a reproducible benchmark (`cProfile`, `EXPLAIN ANALYZE`, profiler).
+2. Fix the #1 bottleneck first (N+1 queries -> joins/batching, missing indexes, blocking sync I/O, large bundles).
+3. Re-run the exact same benchmark and compare before vs after numbers.
+4. Confirm all correctness tests still pass after optimization.
 
 ## Common Mistakes
-Optimizing without benchmarks; caching mutable state without invalidation.
+- Guessing bottlenecks without profiling (why: wastes effort on 1% paths and adds complexity).
 
 ## How to Check
-Before/after benchmark shows measurable latency or memory reduction with all tests green.
+Attach raw before/after benchmark timings and `avengers verify` pass output.
 
 ## Example
-Switch `Jarvis-Lite` intake to `qwen2.5:3b` -> `4.3 tok/s` -> `68.2 tok/s` (`74.7s` -> `42.1s`).
+`EXPLAIN ANALYZE` shows seq scan -> add composite index + batch query -> p95 drops from 420ms to 18ms.

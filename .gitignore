@@ -1,10 +1,9 @@
+.ruff_cache/
 .synap/
 __pycache__/
-*.py[cod]
-.ruff_cache/
-.team/results.tsv
-.team/coala_memory.db
+*.pyc
+.DS_Store
 .worktrees/
-.synapse/
-.synapse/*-wal
-.synapse/*-shm
+**/research_cache/
+**/results.tsv
+**/.eval_tmp/

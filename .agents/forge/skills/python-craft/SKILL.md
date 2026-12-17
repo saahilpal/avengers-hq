@@ -1,6 +1,6 @@
 ---
 name: python-craft
-description: Write clean, stdlib-first Python helpers, functions, bugfixes, sqlite/db code, and unittest/pytest tests with ruff and zero silent excepts.
+description: Write clean, stdlib-first Python helpers, functions, bugfixes, sqlite/db code, and unit test suites (unittest/pytest) with ruff and zero silent excepts.
 ---
 
 # python-craft
