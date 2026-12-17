@@ -11,6 +11,7 @@ timeout_s = 180
 max_turns = 8
 effort = "medium"
 edit_format = "hashline"
+usd_per_1k_tokens = 0.002
 
 [tiers.frontier]
 cli = "codex"
@@ -20,6 +21,7 @@ timeout_s = 240
 max_turns = 16
 effort = "high"
 edit_format = "str_replace"
+usd_per_1k_tokens = 0.015
 
 [review]
 enabled = true

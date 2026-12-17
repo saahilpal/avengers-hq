@@ -10,7 +10,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .blackboard import record_scorecard, update_run, update_subtask_pgid
+from .blackboard import (
+    get_run_briefing,
+    record_scorecard,
+    update_run,
+    update_subtask_pgid,
+)
 from .policy_hook import build_clean_env, load_policy, wrap_untrusted
 from .worktree import kill_process_group
 
@@ -257,12 +262,30 @@ def run_cascade(
 ) -> list[RunAttempt]:
     """Cold-restart cascade: fast tier first; on timeout/failure, cold-restart on frontier."""
     routes = load_routes(repo_root)
-    order = routes.get("defaults", {}).get("cascade_order", ["fast", "frontier"])
+    defaults = routes.get("defaults", {})
+    order = defaults.get("cascade_order", ["fast", "frontier"])
+    hard_usd_cap = float(defaults.get("hard_usd_cap", 2.00))
     tiers = routes.get("tiers", {})
     attempts: list[RunAttempt] = []
     rejected: list[str] = []
 
     for tier in order:
+        brief = get_run_briefing(repo_root, run_id)
+        cur_spend = float(brief["run"].get("spend_usd", 0.0)) if brief else 0.0
+        if cur_spend >= hard_usd_cap:
+            attempts.append(
+                RunAttempt(
+                    ok=False,
+                    tier=tier,
+                    cli="cap",
+                    model="cap",
+                    stdout="",
+                    stderr=f"HARD_USD_CAP_REACHED: {cur_spend:.4f} >= {hard_usd_cap:.4f}",
+                    returncode=125,
+                    elapsed_s=0.0,
+                )
+            )
+            break
         tcfg = tiers.get(tier, {})
         cli = resolve_available_cli(
             cli_override if cli_override != "auto" else tcfg.get("cli", "auto")
@@ -301,8 +324,21 @@ def run_cascade(
             )
         att.tier = tier
         attempts.append(att)
+        tokens = max(1, (len(prompt) + len(att.stdout)) // 4)
+        rate = float(tcfg.get("usd_per_1k_tokens", 0.005))
+        usd = round((tokens / 1000.0) * rate, 6)
+        brief = get_run_briefing(repo_root, run_id)
+        prev_spend = float(brief["run"].get("spend_usd", 0.0)) if brief else 0.0
+        update_run(repo_root, run_id, spend_usd=round(prev_spend + usd, 6))
         record_scorecard(
-            repo_root, run_id, task_type, att.model, att.ok, elapsed_s=att.elapsed_s
+            repo_root,
+            run_id,
+            task_type,
+            att.model,
+            att.ok,
+            tokens=tokens,
+            usd=usd,
+            elapsed_s=att.elapsed_s,
         )
         if att.ok:
             break

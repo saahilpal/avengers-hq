@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from workrig.blackboard import create_run, get_run_briefing, upsert_subtask
+from workrig.blackboard import create_run, get_run_briefing, update_run, upsert_subtask
 from workrig.context_slice import build_context_slice
 from workrig.lessons import (
     add_lesson,
@@ -23,7 +23,12 @@ from workrig.lessons import (
     prune_lessons,
     search_lessons,
 )
-from workrig.orchestrator import orchestrate_parallel, orchestrate_run
+from workrig.orchestrator import (
+    audit_skills,
+    orchestrate_parallel,
+    orchestrate_run,
+    select_skills,
+)
 from workrig.policy_hook import (
     CircuitBreaker,
     build_clean_env,
@@ -396,6 +401,7 @@ class WorkrigPhase1Tests(unittest.TestCase):
             )
             self.assertEqual(res["status"], "PASSED", res)
             self.assertEqual(res["overlap"], [])
+            self.assertTrue(Path(res["merged_worktree"]).is_dir())
 
     def test_11_multi_run_cli_and_ci_repair(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -470,6 +476,37 @@ class WorkrigPhase1Tests(unittest.TestCase):
             # Rollback Run 2 must NOT delete Run 1's worktree
             rollback_run(tmp, r2["run_id"])
             self.assertTrue(Path(r1["worktree"]).exists())
+
+    def test_12_skills_bm25_audit_usd_cap_and_parallel_merge(self) -> None:
+        self.assertEqual(audit_skills(), [])
+        picks = select_skills("Debug broken UI layout and security validation", limit=3)
+        self.assertEqual(len(picks), 3)
+        joined = "\n".join(picks)
+        self.assertTrue(
+            "security-audit" in joined
+            or "frontend-design" in joined
+            or "debugging" in joined
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            _init_repo(tmp)
+            pre = create_pre_ref(tmp, "wr-cap")
+            create_run(tmp, "wr-cap", "Expensive run", "auto", "seatbelt", pre)
+            update_run(tmp, "wr-cap", spend_usd=5.00)
+            wt = create_worktree(tmp, "wr-cap", "st-01")
+            attempts = run_cascade(
+                tmp,
+                wt,
+                "wr-cap",
+                "code",
+                lambda mode, rejected: "prompt",
+                runner_override=lambda **kw: RunAttempt(
+                    True, "fast", "agy", "m", "ok", "", 0, 0.1
+                ),
+            )
+            self.assertEqual(len(attempts), 1)
+            self.assertIn("HARD_USD_CAP_REACHED", attempts[0].stderr)
 
 
 if __name__ == "__main__":

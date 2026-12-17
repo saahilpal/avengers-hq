@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import sqlite3
 import subprocess
 import uuid
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -99,21 +101,92 @@ def _build_context_packet(
     }
 
 
+def audit_skills(max_lines: int = 30) -> list[str]:
+    """Validate all skills/*/SKILL.md files stay concise (<=max_lines) with valid frontmatter."""
+    sroot = Path(__file__).resolve().parent.parent / "skills"
+    issues: list[str] = []
+    if not sroot.is_dir():
+        return issues
+    for sp in sorted(sroot.glob("*/SKILL.md")):
+        lines = sp.read_text(encoding="utf-8", errors="ignore").splitlines()
+        if len(lines) > max_lines:
+            issues.append(f"{sp.parent.name}: {len(lines)} lines > {max_lines}")
+        head = "\n".join(lines[:8])
+        if "name:" not in head or "description:" not in head:
+            issues.append(f"{sp.parent.name}: missing name/description frontmatter")
+    return issues
+
+
 def select_skills(goal: str, limit: int = 3) -> list[str]:
-    """Select at most 3 focused SKILL.md playbooks matching the goal."""
+    """Select at most 3 focused SKILL.md playbooks using in-memory SQLite FTS5 BM25."""
     sroot = Path(__file__).resolve().parent.parent / "skills"
     if not sroot.is_dir():
         return []
-    gtoks = set(re.findall(r"[a-z0-9]{2,}", goal.lower()))
-    scored: list[tuple[int, str, str]] = []
-    for sp in sorted(sroot.glob("*/SKILL.md")):
-        txt = sp.read_text(encoding="utf-8", errors="ignore")
-        stoks = set(
-            re.findall(r"[a-z0-9]{2,}", (sp.parent.name + " " + txt[:300]).lower())
+    docs: dict[str, str] = {
+        sp.parent.name: sp.read_text(encoding="utf-8", errors="ignore").strip()
+        for sp in sorted(sroot.glob("*/SKILL.md"))
+    }
+    if not docs:
+        return []
+    toks = re.findall(r"[a-z0-9]{2,}", goal.lower())
+    if not toks:
+        return [f"### Skill: {k}\n{docs[k]}" for k in list(docs)[:limit]]
+    with closing(sqlite3.connect(":memory:")) as conn:
+        conn.execute(
+            "CREATE VIRTUAL TABLE s_fts USING fts5(name, body, tokenize='porter unicode61')"
         )
-        scored.append((len(gtoks & stoks), sp.parent.name, txt.strip()))
-    scored.sort(key=lambda x: (-x[0], x[1]))
-    return [f"### Skill: {name}\n{body}" for _, name, body in scored[:limit]]
+        for name, body in docs.items():
+            conn.execute("INSERT INTO s_fts (name, body) VALUES (?, ?)", (name, body))
+        fq = " OR ".join(f'"{t}"' for t in toks[:12])
+        try:
+            rows = conn.execute(
+                "SELECT name FROM s_fts WHERE s_fts MATCH ? ORDER BY bm25(s_fts, 3.0, 1.0) LIMIT ?",
+                (fq, limit),
+            ).fetchall()
+            picks = [r[0] for r in rows]
+        except sqlite3.OperationalError:
+            picks = []
+    if not picks:
+        picks = [k for k in ("tdd-blueprint", "debugging", "review-diff") if k in docs][
+            :limit
+        ]
+    return [f"### Skill: {name}\n{docs[name]}" for name in picks]
+
+
+def discover_target_files(wt_dir: Path, goal: str, max_files: int = 4) -> list[str]:
+    """Lightweight read-only rg scout locating candidate target files before context_slice."""
+    if not shutil.which("rg"):
+        return []
+    toks = [
+        t
+        for t in re.findall(r"[A-Za-z_][A-Za-z0-9_]{2,}", goal)
+        if t.lower() not in {"the", "and", "for", "with", "add", "fix", "test", "make"}
+    ][:4]
+    found: list[str] = []
+    for tok in toks:
+        p = subprocess.run(
+            [
+                "rg",
+                "-l",
+                "--glob",
+                "!.git",
+                "--glob",
+                "!.workrig",
+                "--",
+                tok,
+                str(wt_dir),
+            ],
+            check=False,
+            text=True,
+            capture_output=True,
+        )
+        for ln in p.stdout.splitlines():
+            rel = str(Path(ln).resolve().relative_to(wt_dir.resolve()))
+            if rel not in found:
+                found.append(rel)
+            if len(found) >= max_files:
+                return found
+    return found
 
 
 def _collect_full_diff(wt_dir: Path) -> str:
@@ -187,7 +260,8 @@ def orchestrate_run(
         json.dumps(protected_tests), encoding="utf-8"
     )
 
-    file_slice = build_context_slice(wt_dir, goal)
+    targets = discover_target_files(wt_dir, goal)
+    file_slice = build_context_slice(wt_dir, goal, target_files=targets)
     lessons = search_lessons(repo_root, goal, limit=3)
     skills = select_skills(goal, limit=3)
     verify_cmd = " ".join(_detect_verify_cmd(wt_dir))
@@ -498,18 +572,37 @@ def orchestrate_parallel(
         if (not overlap and all(r["status"] == "PASSED" for r in results))
         else "FAILED"
     )
+    merged_wt_str = ""
+    if overall == "PASSED" and results:
+        merged_wt = create_worktree(repo_root, run_id, "merged")
+        for r in results:
+            src_wt = Path(r["worktree"])
+            for rel in r["changed_files"]:
+                src_f = src_wt / rel
+                dst_f = merged_wt / rel
+                if src_f.is_file():
+                    dst_f.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src_f, dst_f)
+                elif not src_f.exists() and dst_f.exists():
+                    dst_f.unlink()
+        m_ok, _ = run_deterministic_verify(merged_wt)
+        if not m_ok:
+            overall = "FAILED"
+        merged_wt_str = str(merged_wt)
+
     update_run(
         repo_root,
         run_id,
         status=overall,
         next_decision=f"Parallel overlap={overlap}"
         if overlap
-        else f"Merge or rollback: workrig rollback {run_id}",
+        else f"Merge {merged_wt_str or 'worktrees'} or rollback: workrig rollback {run_id}",
     )
     return {
         "run_id": run_id,
         "status": overall,
         "overlap": overlap,
+        "merged_worktree": merged_wt_str,
         "subtasks": results,
     }
 
