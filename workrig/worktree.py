@@ -152,3 +152,48 @@ def rollback_run(repo_root: Path, run_id: str) -> dict[str, object]:
         repo_root, run_id, status="ROLLED_BACK", next_decision="Rolled back cleanly."
     )
     return {"run_id": run_id, "restored_sha": sha, "killed_pgid": killed}
+
+
+def _line_hash(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:4]
+
+
+def format_hashlines(path: Path, start: int = 1, end: int | None = None) -> str:
+    """Render file lines as `LINE:HASH| content` with `[PATH#TAG]` header."""
+    lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    lo = max(1, start)
+    hi = min(len(lines), end or len(lines))
+    tag = hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()[:6]
+    body = [f"[{path.name}#{tag}]"]
+    body.extend(
+        f"{i}:{_line_hash(lines[i - 1])}| {lines[i - 1]}" for i in range(lo, hi + 1)
+    )
+    return "\n".join(body)
+
+
+def apply_hashline_edit(
+    wt_dir: Path, rel: str, line_no: int, expected_hash: str, new_line: str
+) -> tuple[bool, str]:
+    """Order-invariant anchored line edit with stale-anchor rejection and .py syntax auto-rollback."""
+    p = (wt_dir / rel).resolve()
+    if not p.is_file():
+        return False, f"FILE_NOT_FOUND: {rel}"
+    raw = p.read_text(encoding="utf-8", errors="ignore")
+    lines = raw.splitlines()
+    if line_no < 1 or line_no > len(lines):
+        return False, f"LINE_OUT_OF_RANGE: {line_no}"
+    actual = _line_hash(lines[line_no - 1])
+    if actual != expected_hash:
+        return (
+            False,
+            f"STALE_ANCHOR: line {line_no} expected={expected_hash} actual={actual}",
+        )
+    lines[line_no - 1] = new_line
+    updated = "\n".join(lines) + ("\n" if raw.endswith("\n") else "")
+    if p.suffix == ".py":
+        try:
+            compile(updated, str(p), "exec")
+        except SyntaxError as exc:
+            return False, f"SYNTAX_AUTO_ROLLBACK: {exc}"
+    p.write_text(updated, encoding="utf-8")
+    return True, f"hashline({rel}:{line_no}): ok"

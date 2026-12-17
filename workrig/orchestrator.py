@@ -261,3 +261,147 @@ def orchestrate_run(
         "review": rev_res,
         "verify": v_out,
     }
+
+
+def orchestrate_parallel(
+    repo_root: Path,
+    subtasks: list[dict[str, Any]],
+    mode: str = "auto",
+    sandbox: str = "seatbelt",
+    cli: str = "auto",
+    review: bool = True,
+    runner_override: Any = None,
+) -> dict[str, Any]:
+    """Run truly independent subtasks in isolated worktrees with disjoint owned_files enforcement."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    run_id = f"wr-{uuid.uuid4().hex[:8]}"
+    pre_ref = create_pre_ref(repo_root, run_id)
+    create_run(
+        repo_root,
+        run_id,
+        "parallel:" + ";".join(s["goal"][:30] for s in subtasks),
+        mode,
+        sandbox,
+        pre_ref,
+    )
+
+    def _run_one(idx: int, spec: dict[str, Any]) -> dict[str, Any]:
+        sid = spec.get("subtask_id") or f"st-{idx + 1:02d}"
+        wt_dir = create_worktree(repo_root, run_id, sid)
+        strip_untrusted_repo_configs(wt_dir, load_policy(repo_root))
+        protected = snapshot_protected_tests(wt_dir, load_policy(repo_root))
+        file_slice = build_context_slice(
+            wt_dir, spec["goal"], target_files=spec.get("owned_files")
+        )
+        upsert_subtask(repo_root, sid, run_id, "fast", cli, "RUNNING", str(wt_dir))
+
+        def _pb(mode: str, rejected: list[str]) -> str:
+            pkt = _build_context_packet(
+                run_id,
+                sid,
+                spec["goal"],
+                mode,
+                file_slice,
+                protected,
+                " ".join(_detect_verify_cmd(wt_dir)),
+            )
+            return _render_user_turn(pkt, [], rejected)
+
+        attempts = run_cascade(
+            repo_root,
+            wt_dir,
+            run_id,
+            task_type="parallel",
+            prompt_builder=_pb,
+            cli_override=cli,
+            mode_override=mode,
+            sandbox=sandbox,
+            runner_override=runner_override,
+        )
+        last = attempts[-1] if attempts else None
+        inc_file = wt_dir / ".worktreeinclude"
+        inc_set = (
+            {
+                ln.strip()
+                for ln in inc_file.read_text(encoding="utf-8").splitlines()
+                if ln.strip() and not ln.strip().startswith("#")
+            }
+            if inc_file.is_file()
+            else set()
+        )
+        internal = {".workrig-protected-tests.json", ".worktree-port"} | inc_set
+        changed = [
+            ln[3:].strip().strip('"')
+            for ln in git(wt_dir, "status", "--porcelain").stdout.splitlines()
+            if len(ln) >= 4 and ln[3:].strip().strip('"') not in internal
+        ]
+        owned = set(spec.get("owned_files") or [])
+        out_of_scope = [f for f in changed if owned and f not in owned]
+        v_ok, v_out = (
+            run_deterministic_verify(wt_dir)
+            if (last and last.ok and not out_of_scope)
+            else (False, f"OUT_OF_SCOPE: {out_of_scope}")
+        )
+        if v_ok and review:
+            diff_txt = git(wt_dir, "diff", "HEAD").stdout
+            rev = run_cross_model_review(
+                repo_root,
+                wt_dir,
+                run_id,
+                spec["goal"],
+                diff_txt,
+                last.cli if last else "agy",
+                runner_override=runner_override,
+            )
+            if rev["reviewed"] and not rev["approved"]:
+                v_ok = False
+        st = "PASSED" if v_ok else "FAILED"
+        upsert_subtask(
+            repo_root,
+            sid,
+            run_id,
+            last.tier if last else "fast",
+            last.cli if last else cli,
+            st,
+            str(wt_dir),
+            verify_stdout=v_out[-1000:],
+        )
+        return {
+            "subtask_id": sid,
+            "status": st,
+            "worktree": str(wt_dir),
+            "changed_files": changed,
+        }
+
+    with ThreadPoolExecutor(max_workers=min(4, max(1, len(subtasks)))) as ex:
+        results = list(ex.map(lambda p: _run_one(p[0], p[1]), enumerate(subtasks)))
+
+    # Verify disjoint file modifications across parallel worktrees
+    seen_files: set[str] = set()
+    overlap: list[str] = []
+    for r in results:
+        for f in r["changed_files"]:
+            if f in seen_files:
+                overlap.append(f)
+            seen_files.add(f)
+
+    overall = (
+        "PASSED"
+        if (not overlap and all(r["status"] == "PASSED" for r in results))
+        else "FAILED"
+    )
+    update_run(
+        repo_root,
+        run_id,
+        status=overall,
+        next_decision=f"Parallel overlap={overlap}"
+        if overlap
+        else f"Merge or rollback: workrig rollback {run_id}",
+    )
+    return {
+        "run_id": run_id,
+        "status": overall,
+        "overlap": overlap,
+        "subtasks": results,
+    }

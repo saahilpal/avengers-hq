@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import ast
+import importlib.util
 import re
 import shutil
 import subprocess
 from pathlib import Path
+
+HAS_TREE_SITTER = bool(importlib.util.find_spec("tree_sitter"))
 
 IGNORE_DIRS = {".git", ".workrig", ".worktrees", ".venv", "node_modules", "__pycache__"}
 MIN_LINES = 150

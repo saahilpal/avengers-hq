@@ -116,6 +116,23 @@ def build_cli_command(
     raise ValueError(f"Unsupported CLI: {cli}")
 
 
+def wrap_sandbox_and_unattended(
+    cmd: list[str], sandbox: str = "seatbelt", unattended: bool = False
+) -> list[str]:
+    if sandbox == "microvm":
+        if shutil.which("sbx"):
+            cmd = ["sbx", "--clone", "--", *cmd]
+        elif shutil.which("container"):
+            cmd = ["container", "run", "--rm", *cmd]
+        else:
+            raise RuntimeError(
+                "MICROVM_UNAVAILABLE: install `sbx` or Apple `container` for --sandbox microvm"
+            )
+    if unattended and shutil.which("caffeinate"):
+        cmd = ["caffeinate", "-i", *cmd]
+    return cmd
+
+
 def invoke_cli_subprocess(
     repo_root: Path,
     wt_dir: Path,
@@ -126,6 +143,7 @@ def invoke_cli_subprocess(
     effort: str = "medium",
     timeout_s: int = 180,
     sandbox: str = "seatbelt",
+    unattended: bool = False,
     cmd_override: list[str] | None = None,
 ) -> RunAttempt:
     pol = load_policy(repo_root)
@@ -134,6 +152,7 @@ def invoke_cli_subprocess(
     cmd = cmd_override or build_cli_command(
         cli, prompt, model=model, effort=effort, sandbox=sandbox
     )
+    cmd = wrap_sandbox_and_unattended(cmd, sandbox=sandbox, unattended=unattended)
     t0 = time.time()
     proc = subprocess.Popen(
         cmd,

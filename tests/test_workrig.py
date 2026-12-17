@@ -23,18 +23,23 @@ from workrig.lessons import (
     prune_lessons,
     search_lessons,
 )
-from workrig.orchestrator import orchestrate_run
+from workrig.orchestrator import orchestrate_parallel, orchestrate_run
 from workrig.policy_hook import (
+    CircuitBreaker,
     build_clean_env,
     check_post_turn_diff_gate,
     check_pre_tool_use,
+    consume_pause_receipt,
+    issue_pause_receipt,
     snapshot_protected_tests,
 )
-from workrig.runner import RunAttempt, run_cascade
+from workrig.runner import RunAttempt, run_cascade, wrap_sandbox_and_unattended
 from workrig.worktree import (
+    apply_hashline_edit,
     branch_port,
     create_pre_ref,
     create_worktree,
+    format_hashlines,
     git,
     rollback_run,
     shadow_snapshot,
@@ -295,6 +300,96 @@ class WorkrigPhase1Tests(unittest.TestCase):
             removed = prune_lessons(tmp)
             self.assertEqual(removed, 1)
             self.assertEqual(len(load_lessons(tmp, include_expired=True)), 1)
+
+    def test_8_hashline_syntax_rollback_and_stale_anchor(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            _init_repo(tmp)
+            hl = format_hashlines(tmp / "app.py")
+            self.assertIn("[app.py#", hl)
+            line5_hash = hl.splitlines()[5].split("|", 1)[0].split(":", 1)[1]
+            # Bad syntax triggers SYNTAX_AUTO_ROLLBACK
+            ok_syn, msg_syn = apply_hashline_edit(
+                tmp, "app.py", 5, line5_hash, "    return a +"
+            )
+            self.assertFalse(ok_syn)
+            self.assertIn("SYNTAX_AUTO_ROLLBACK", msg_syn)
+            # Stale anchor rejected
+            ok_stale, msg_stale = apply_hashline_edit(
+                tmp, "app.py", 5, "0000", "    return a + b"
+            )
+            self.assertFalse(ok_stale)
+            self.assertIn("STALE_ANCHOR", msg_stale)
+            # Valid hashline edit succeeds
+            ok_good, _ = apply_hashline_edit(
+                tmp, "app.py", 5, line5_hash, "    return a + b + 0"
+            )
+            self.assertTrue(ok_good)
+
+    def test_9_circuit_breaker_and_single_use_receipt(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            _init_repo(tmp)
+            cb = CircuitBreaker()
+            self.assertEqual(cb.record_call("read", {"path": "a.py"}), "OK")
+            self.assertEqual(cb.record_call("read", {"path": "a.py"}), "OK")
+            self.assertEqual(cb.record_call("read", {"path": "a.py"}), "NUDGE")
+            for _ in range(3):
+                state = cb.record_call("read", {"path": "a.py"})
+            self.assertEqual(state, "STOP")
+            self.assertFalse(cb.record_denial(False))
+            self.assertFalse(cb.record_denial(False))
+            self.assertTrue(cb.record_denial(False))
+
+            rid = issue_pause_receipt(tmp, "delete", {"pct": 40})
+            self.assertFalse(consume_pause_receipt(tmp, rid, "delete", {"pct": 99}))
+            self.assertTrue(consume_pause_receipt(tmp, rid, "delete", {"pct": 40}))
+            self.assertFalse(consume_pause_receipt(tmp, rid, "delete", {"pct": 40}))
+
+    def test_10_parallel_worktrees_and_microvm_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            _init_repo(tmp)
+            if not shutil.which("sbx") and not shutil.which("container"):
+                with self.assertRaises(RuntimeError):
+                    wrap_sandbox_and_unattended(["echo", "hi"], sandbox="microvm")
+
+            def par_runner(
+                tier: str, cli: str, model: str, prompt: str, timeout_s: int
+            ) -> RunAttempt:
+                if tier != "review":
+                    for wt in (tmp / ".worktrees").glob("wr-*-st-*"):
+                        if wt.name.endswith("st-01") and "app.py" in prompt:
+                            (wt / "app.py").write_text(
+                                "class Item:\n    pass\n\ndef add(a, b):\n    return a + b\n",
+                                encoding="utf-8",
+                            )
+                        elif wt.name.endswith("st-02") and "caller.py" in prompt:
+                            (wt / "caller.py").write_text(
+                                "from app import add\n\n\ndef run():\n    return add(2, 3)\n",
+                                encoding="utf-8",
+                            )
+                return RunAttempt(True, tier, cli, model, "APPROVE\n- ok", "", 0, 0.1)
+
+            res = orchestrate_parallel(
+                tmp,
+                [
+                    {
+                        "subtask_id": "st-01",
+                        "goal": "Update app.py",
+                        "owned_files": ["app.py"],
+                    },
+                    {
+                        "subtask_id": "st-02",
+                        "goal": "Update caller.py",
+                        "owned_files": ["caller.py"],
+                    },
+                ],
+                review=True,
+                runner_override=par_runner,
+            )
+            self.assertEqual(res["status"], "PASSED", res)
+            self.assertEqual(res["overlap"], [])
 
 
 if __name__ == "__main__":
