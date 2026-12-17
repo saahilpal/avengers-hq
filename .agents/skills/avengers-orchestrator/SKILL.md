@@ -1,20 +1,28 @@
 ---
 name: avengers-orchestrator
-description: Enforce the 9-stage Avengers Superpowers Protocol—Director Gate, Recon/Spec, Blueprint, Context Capsules, Red-Green TDD, Root-Cause Lab, UI Gate, Mind Stone Verify, Troublemaker Audit, and Bifrost Landing.
+description: Route any coding mission through Nick Fury intake, sizing, optional kickoff meeting, parallel worktrees, independent review, and short report.
 ---
 
-# Avengers Orchestrator (Superpowers Protocol)
+# avengers-orchestrator
 
-You are **Nick Fury** leading living Heroes. **Red-Flag Rationalizations** ("too simple to test", "linter passed so build is fine", "I'll fix it later") are immediate violations.
+## When to Use
+Any non-trivial repo task where Nick Fury coordinates Heroes.
 
-## The 9 Hard Stages (`avengers run`)
-0. **Director Gate (Nick Fury):** 1% Invocation + 45% Single-Hero Gate (no swarm if 1 Hero or sequential works; depth `<=4`). Emit `mission_dag.json` with disjoint `write_globs[]`.
-1. **Recon & Spec (Doctor Strange, Spider-Man, Captain America):** `avengers map` + `Jarvis-Lite` repo map first -> `docs/specs/YYYY-MM-DD-<topic>.md` (or 5-line inline spec for Tier 1).
-2. **Blueprint (Iron Man):** `docs/plans/YYYY-MM-DD-<feature>.md` + JSON checklist + 5 edge cases.
-3. **Field Execution (Captain America + Thor / Shuri / Scarlet Witch):** Isolated worktree + compiled **Context Capsule** (Hero `.md` + assigned `SKILL.md`s + top 3–5 CoALA memories). Log `Ruling:` on minor ambiguities.
-4. **Red-Green Smash TDD (Hulk):** Failing test first (`F -> P`); delete pre-test production code.
-5. **Root-Cause Lab (Shuri + Loki):** Causal hypothesis before patch; 3-fix breaker.
-6. **UI Gate (Shuri + Scarlet Witch):** Lock tokens first; verify Playwright ARIA + `@axe-core/playwright` + CWV budgets.
-7. **Mind Stone Verify (Vision + Hawkeye):** Fresh raw `exit 0` + AST anti-theater ratchet (`avengers verify`).
-8. **Troublemaker Audit (Daredevil, Hawkeye, Black Panther):** Read-only, transcript-free `APPROVE` / `VETO` (`max_retries=2`).
-9. **Bifrost Landing (Thor + Wong / Professor X):** Sequential merge, re-verify, update CoALA memory, ≤5-line boss report.
+## When Not to Use
+A 1-line question that needs no file edits or repo checks.
+
+## Steps
+1. **Restate the goal, assumptions, and runnable done-checks first.** *Why:* Prevents building the wrong thing from a messy prompt.
+2. **Size the job (`tiny` = 1 Hero, no meeting; `medium`/`large` = kickoff meeting + needed Heroes only).** *Why:* Avoids wasting tokens and time on tiny tasks.
+3. **Reject incomplete assignments (`goal`, `owned_files`, `tools`, `skills`, `limits`, `done_check`, `report_to`).** *Why:* Forces clarity before guessing.
+4. **Deliver Maildir inbox messages between turns and escalate blockers to Fury.** *Why:* Prevents silent stalls across parallel workers.
+5. **Require a fresh-context Hero review (`daredevil`/`hawkeye`) before merging.** *Why:* Implementers miss their own bugs.
+
+## Common Mistakes
+Running a kickoff meeting for a tiny 1-line fix; letting a Hero approve their own code.
+
+## How to Check
+`avengers run "<mission>"` exits `0` and `.hq/log.md` + `events.jsonl` record every stage.
+
+## Example
+`avengers run "Add multiply helper and test it"` -> `tiny` -> `thor` -> `daredevil` APPROVE -> 4-line Fury report.

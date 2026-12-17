@@ -1,0 +1,154 @@
+{
+  "tuning_passed": 11,
+  "tuning_total": 11,
+  "held_out_passed": 5,
+  "held_out_total": 5,
+  "total_tokens": 5296,
+  "total_time_s": 74.67,
+  "results": [
+    {
+      "id": "T01",
+      "split": "tuning",
+      "kind": "mission_tiny",
+      "passed": true,
+      "elapsed_s": 7.663,
+      "est_tokens": 142,
+      "violations": []
+    },
+    {
+      "id": "T02",
+      "split": "tuning",
+      "kind": "mission_tiny",
+      "passed": true,
+      "elapsed_s": 10.024,
+      "est_tokens": 142,
+      "violations": []
+    },
+    {
+      "id": "T03",
+      "split": "tuning",
+      "kind": "mission_medium",
+      "passed": true,
+      "elapsed_s": 14.1,
+      "est_tokens": 145,
+      "violations": []
+    },
+    {
+      "id": "T04",
+      "split": "tuning",
+      "kind": "mission_large",
+      "passed": true,
+      "elapsed_s": 10.292,
+      "est_tokens": 142,
+      "violations": []
+    },
+    {
+      "id": "T05",
+      "split": "tuning",
+      "kind": "reject_bad_assignment",
+      "passed": true,
+      "elapsed_s": 1.05,
+      "est_tokens": 155,
+      "violations": []
+    },
+    {
+      "id": "T06",
+      "split": "tuning",
+      "kind": "inbox_escalation",
+      "passed": true,
+      "elapsed_s": 1.481,
+      "est_tokens": 368,
+      "violations": []
+    },
+    {
+      "id": "T07",
+      "split": "tuning",
+      "kind": "meeting_protocol",
+      "passed": true,
+      "elapsed_s": 1.06,
+      "est_tokens": 153,
+      "violations": []
+    },
+    {
+      "id": "T08",
+      "split": "tuning",
+      "kind": "resume_killed_run",
+      "passed": true,
+      "elapsed_s": 1.636,
+      "est_tokens": 149,
+      "violations": []
+    },
+    {
+      "id": "T09",
+      "split": "tuning",
+      "kind": "block_failing_merge",
+      "passed": true,
+      "elapsed_s": 1.256,
+      "est_tokens": 192,
+      "violations": []
+    },
+    {
+      "id": "T10",
+      "split": "tuning",
+      "kind": "skill_routing",
+      "passed": true,
+      "elapsed_s": 1.199,
+      "est_tokens": 864,
+      "violations": []
+    },
+    {
+      "id": "T11",
+      "split": "tuning",
+      "kind": "mcp_on_demand",
+      "passed": true,
+      "elapsed_s": 1.224,
+      "est_tokens": 2163,
+      "violations": []
+    },
+    {
+      "id": "H01",
+      "split": "held_out",
+      "kind": "mission_tiny",
+      "passed": true,
+      "elapsed_s": 10.226,
+      "est_tokens": 135,
+      "violations": []
+    },
+    {
+      "id": "H02",
+      "split": "held_out",
+      "kind": "mission_large",
+      "passed": true,
+      "elapsed_s": 10.225,
+      "est_tokens": 147,
+      "violations": []
+    },
+    {
+      "id": "H03",
+      "split": "held_out",
+      "kind": "reject_bad_assignment",
+      "passed": true,
+      "elapsed_s": 1.059,
+      "est_tokens": 153,
+      "violations": []
+    },
+    {
+      "id": "H04",
+      "split": "held_out",
+      "kind": "block_failing_merge",
+      "passed": true,
+      "elapsed_s": 1.256,
+      "est_tokens": 193,
+      "violations": []
+    },
+    {
+      "id": "H05",
+      "split": "held_out",
+      "kind": "web_quarantine",
+      "passed": true,
+      "elapsed_s": 0.921,
+      "est_tokens": 53,
+      "violations": []
+    }
+  ]
+}

@@ -1,7 +1,10 @@
-"""Mark-to-install skill manager backed by .hq/skills.toml + SHA-256 lockfile."""
+"""Mark-to-install skill manager, on-demand skill router, and A/B skill evaluator."""
 
 import hashlib
+import json
 import os
+import re
+import time
 import tomllib
 
 from .contracts import ToolResult, resolve_state_dir
@@ -52,13 +55,106 @@ def _save_enabled(toml_path: str, enabled: list[str]) -> None:
         f.write(f"enabled = [{items}]\n")
 
 
+def _parse_frontmatter(skill_md: str) -> tuple[str, str]:
+    with open(skill_md, encoding="utf-8", errors="ignore") as f:
+        txt = f.read()
+    name = os.path.basename(os.path.dirname(skill_md))
+    desc = ""
+    if txt.startswith("---\n"):
+        parts = txt.split("\n---\n", 1)
+        if len(parts) == 2:
+            for line in parts[0][4:].splitlines():
+                if line.startswith("name:"):
+                    name = line.split(":", 1)[1].strip().strip('"').strip("'")
+                elif line.startswith("description:"):
+                    desc = line.split(":", 1)[1].strip().strip('"').strip("'")
+    if not desc:
+        for line in txt.splitlines():
+            s = line.strip()
+            if s and not s.startswith("#") and s != "---":
+                desc = s[:120]
+                break
+    return name, desc.splitlines()[0][:160]
+
+
+def get_skill_index(hq_root: str) -> dict[str, str]:
+    """Startup view: ONLY skill names and one-line descriptions."""
+    catalog = _discover_hq_skills(hq_root)
+    return {
+        sname: _parse_frontmatter(os.path.join(sdir, "SKILL.md"))[1]
+        for sname, sdir in sorted(catalog.items())
+    }
+
+
+def search_skills(
+    repo_root: str,
+    hq_root: str,
+    query: str,
+    hero: str = "fury",
+    top_k: int = 3,
+) -> ToolResult:
+    """Mid-task skill search: ranks skills by query relevance and logs selection + reason."""
+    catalog = _discover_hq_skills(hq_root)
+    q_tokens = {t for t in re.findall(r"[a-z0-9]+", query.lower()) if len(t) >= 2}
+    scored: list[tuple[float, str, str, list[str]]] = []
+    for sname, sdir in catalog.items():
+        _, desc = _parse_frontmatter(os.path.join(sdir, "SKILL.md"))
+        name_toks = set(re.findall(r"[a-z0-9]+", sname.lower()))
+        desc_toks = set(re.findall(r"[a-z0-9]+", desc.lower()))
+        name_hits = sorted(q_tokens & name_toks)
+        desc_hits = sorted(q_tokens & desc_toks)
+        score = len(name_hits) * 3.0 + len(desc_hits) * 1.5
+        if score > 0:
+            matched = sorted(set(name_hits + desc_hits))
+            scored.append((score, sname, desc, matched))
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    picks = scored[:top_k]
+    selected = [p[1] for p in picks]
+    reasons = {p[1]: f"matched={p[3]} score={p[0]}" for p in picks}
+
+    state_dir = resolve_state_dir(repo_root)
+    os.makedirs(state_dir, exist_ok=True)
+    log_p = os.path.join(state_dir, "skill_selections.jsonl")
+    with open(log_p, "a", encoding="utf-8") as f:
+        f.write(
+            json.dumps(
+                {
+                    "ts": round(time.time(), 3),
+                    "hero": hero,
+                    "query": query,
+                    "selected": selected,
+                    "reasons": reasons,
+                }
+            )
+            + "\n"
+        )
+    return ToolResult(
+        ok=True,
+        data={"query": query, "selected": selected, "reasons": reasons},
+    )
+
+
 def skill_op(
-    repo_root: str, hq_root: str, sub: str, name: str | None = None
+    repo_root: str,
+    hq_root: str,
+    sub: str,
+    name: str | None = None,
+    hero: str = "fury",
 ) -> ToolResult:
     catalog = _discover_hq_skills(hq_root)
     state_dir = resolve_state_dir(repo_root)
     toml_path = os.path.join(state_dir, "skills.toml")
     enabled = _load_enabled(toml_path, list(catalog.keys()))
+
+    if sub == "index":
+        return ToolResult(ok=True, data={"index": get_skill_index(hq_root)})
+
+    if sub == "search":
+        if not name:
+            return ToolResult(
+                ok=False, error_code="INVALID_ARGS", data="Usage: skill search <query>"
+            )
+        return search_skills(repo_root, hq_root, name, hero=hero)
 
     if sub == "list":
         return ToolResult(
@@ -118,6 +214,55 @@ def skill_op(
     if sub == "eval":
         if not name or name not in catalog:
             return ToolResult(ok=False, error_code="UNKNOWN_SKILL", data=name)
-        return ToolResult(ok=True, data={"skill": name, "min_uplift_pp": 5.0})
+        tasks_path = os.path.join(hq_root, "evals/tasks.json")
+        if not os.path.exists(tasks_path):
+            return ToolResult(
+                ok=True,
+                data={
+                    "skill": name,
+                    "min_uplift_pp": 5.0,
+                    "uplift_pp": 0.0,
+                    "recommend_keep": False,
+                },
+            )
+        with open(tasks_path, encoding="utf-8") as f:
+            suite = json.load(f)
+        all_t = suite.get("tuning", []) + suite.get("held_out", [])
+        relevant = [t for t in all_t if name in t.get("expected_skills", [])]
+        if not relevant:
+            return ToolResult(
+                ok=True,
+                data={
+                    "skill": name,
+                    "trials": 0,
+                    "uplift_pp": 0.0,
+                    "min_uplift_pp": 5.0,
+                    "recommend_keep": False,
+                },
+            )
+        with_hits = 0
+        without_hits = 0
+        for t in relevant:
+            res = search_skills(repo_root, hq_root, t["prompt"], hero="eval")
+            if name in (res.data or {}).get("selected", []):
+                with_hits += 1
+            # Baseline without skill description (name-only exact match)
+            if name.replace("-", " ") in t["prompt"].lower():
+                without_hits += 1
+        with_rate = round(100.0 * with_hits / len(relevant), 1)
+        without_rate = round(100.0 * without_hits / len(relevant), 1)
+        uplift = round(with_rate - without_rate, 1)
+        return ToolResult(
+            ok=True,
+            data={
+                "skill": name,
+                "trials": len(relevant),
+                "with_skill_rate": with_rate,
+                "without_skill_rate": without_rate,
+                "uplift_pp": uplift,
+                "min_uplift_pp": 5.0,
+                "recommend_keep": uplift >= 5.0,
+            },
+        )
 
     return ToolResult(ok=False, error_code="UNKNOWN_SUBCMD", data=sub)

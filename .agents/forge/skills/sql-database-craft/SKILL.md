@@ -1,13 +1,26 @@
 ---
 name: sql-database-craft
-description: Iron Man & Black Widow's SQL & database weapon—use for schemas, migrations, and queries; enforces parameterized queries, indexes, transaction boundaries, and zero N+1 loops.
+description: Design safe SQL schemas, SQLite WAL mode, connection pooling, parameterized queries, and indexed migrations.
 ---
 
-# SQL & Database Craft (Forge + Chaos Tech Weapon)
+# sql-database-craft
 
-**Iron Man** designs lean schemas; **Black Widow** blocks SQL injection and data leaks.
+## When to Use
+Writing SQL queries, migrations, `sqlite3` WAL setup, or database pooling (`db.py`).
 
-## Rules
-1. **Zero String Interpolation:** Always use parameterized queries (`$1`, `?`, ORM bindings)—never concatenate user input into SQL.
-2. **Migrations & Indexes:** Keep schema changes reversible, add indexes for foreign keys and hot `WHERE`/`ORDER BY` columns, and check query plans (`EXPLAIN`) for full-table scans.
-3. **Transactions & N+1:** Wrap multi-write state changes in atomic transactions and batch/join reads instead of querying inside loops.
+## When Not to Use
+In-memory data structures with no database.
+
+## Steps
+1. **Always use parameterized queries (`?` / `$1`), never string formatting.** *Why:* Prevents SQL injection.
+2. **Enable `PRAGMA journal_mode=WAL` and `busy_timeout` for concurrent SQLite.** *Why:* Prevents `database is locked` errors.
+3. **Wrap multi-step writes in explicit transactions.** *Why:* Prevents partial corrupt state on crash.
+
+## Common Mistakes
+f-string SQL queries; opening SQLite connections without `busy_timeout` or closing them.
+
+## How to Check
+Integration test exercises concurrent reads/writes and passes.
+
+## Example
+Set `WAL` mode + `timeout=30.0` in `db.py` and test concurrent writes.

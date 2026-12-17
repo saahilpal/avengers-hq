@@ -1,13 +1,25 @@
 ---
 name: go-rust-craft
-description: Iron Man & Thor's Go & Rust systems weapon—use for Go or Rust services and CLIs; enforces explicit error handling, context propagation, `go vet`/`cargo clippy`, and `go test`/`cargo test`.
+description: Write idiomatic Go and Rust services with explicit error handling, race/clippy checks, and `go test`/`cargo test`.
 ---
 
-# Go & Rust Craft (Forge Tech Weapon)
+# go-rust-craft
 
-**Iron Man** & **Thor** build fast, safe systems code without hidden panics.
+## When to Use
+Working on `.go` (`go.mod`) or `.rs` (`Cargo.toml`) projects.
 
-## Rules
-1. **Go:** Always check returned `err`, wrap with `fmt.Errorf("...: %w", err)`, propagate `context.Context`, and avoid goroutine leaks. Verify with `go vet ./...` and `go test ./...`.
-2. **Rust:** Avoid `.unwrap()` / `.expect()` in production paths—propagate `Result` with `?` and clear context. Verify with `cargo clippy` and `cargo test`.
-3. **Verify:** Run `avengers verify` after your final edit.
+## When Not to Use
+Python or JS/TS projects.
+
+## Steps
+1. **Handle every Go `error` and avoid Rust `.unwrap()` in production paths.** *Why:* Prevents panics on bad input.
+2. **Run `go test -race ./...` or `cargo test` + `cargo clippy`.** *Why:* Catches data races and ownership bugs early.
+
+## Common Mistakes
+Ignoring errors with `_` in Go; using `.unwrap()` on network/user input in Rust.
+
+## How to Check
+`go test ./...` or `cargo test` exits `0`.
+
+## Example
+Add context timeout to HTTP client and run `go test -race ./...`.

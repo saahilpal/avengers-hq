@@ -225,17 +225,52 @@ def cmd_verify(repo_root: str, hq_root: str) -> ToolResult:
         )
 
     outputs = []
-    for cond, cmd in [
-        (
-            os.path.exists(os.path.join(repo_root, "pyproject.toml"))
-            or os.path.exists(os.path.join(repo_root, "pytest.ini")),
-            ["pytest"],
-        ),
-        (os.path.exists(os.path.join(repo_root, "package.json")), ["npm", "test"]),
-        (os.path.exists(os.path.join(repo_root, "go.mod")), ["go", "test", "./..."]),
-        (os.path.exists(os.path.join(repo_root, "Cargo.toml")), ["cargo", "test"]),
-        (os.path.exists(os.path.join(repo_root, "Package.swift")), ["swift", "test"]),
-    ]:
+    has_py_tests = any(
+        fn.startswith("test_") and fn.endswith(".py") or fn.endswith("_test.py")
+        for _, _, files in os.walk(repo_root)
+        for fn in files
+        if ".git" not in _ and ".worktrees" not in _
+    )
+    py_test_cmd = None
+    if (
+        os.path.exists(os.path.join(repo_root, "pyproject.toml"))
+        or os.path.exists(os.path.join(repo_root, "pytest.ini"))
+        or has_py_tests
+    ):
+        import shutil
+
+        if shutil.which("pytest"):
+            py_test_cmd = ["pytest", "-q"]
+        else:
+            py_test_cmd = [
+                "python3",
+                "-m",
+                "unittest",
+                "discover",
+                "-s",
+                ".",
+                "-p",
+                "test_*.py",
+            ]
+
+    checks = []
+    if py_test_cmd:
+        checks.append((True, py_test_cmd))
+    checks.extend(
+        [
+            (os.path.exists(os.path.join(repo_root, "package.json")), ["npm", "test"]),
+            (
+                os.path.exists(os.path.join(repo_root, "go.mod")),
+                ["go", "test", "./..."],
+            ),
+            (os.path.exists(os.path.join(repo_root, "Cargo.toml")), ["cargo", "test"]),
+            (
+                os.path.exists(os.path.join(repo_root, "Package.swift")),
+                ["swift", "test"],
+            ),
+        ]
+    )
+    for cond, cmd in checks:
         if cond:
             r = subprocess.run(
                 cmd,

@@ -2,11 +2,12 @@
 
 import fcntl
 import hashlib
+import json
 import os
 import time
 import uuid
 
-from .contracts import ToolResult, resolve_state_dir
+from .contracts import ToolResult, resolve_state_dir, validate_message_envelope
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -150,6 +151,107 @@ def board_op(
     return ToolResult(ok=False, error_code="UNKNOWN_SUBCMD", data=sub)
 
 
+def send_typed_message(
+    repo_root: str,
+    from_hero: str,
+    to_hero: str,
+    msg_type: str,
+    task_id: str,
+    body: str,
+    reply_needed: bool = False,
+    thread_id: str = "",
+    reply_to: str | None = None,
+    ttl_s: int = 60,
+) -> ToolResult:
+    for h in (from_hero, to_hero):
+        if not h or "/" in h or "\\" in h or ".." in h:
+            return ToolResult(ok=False, error_code="INVALID_HERO", data=h)
+    msg_id = f"{int(time.time())}.{uuid.uuid4().hex[:8]}"
+    env = {
+        "msg_id": msg_id,
+        "ts": round(time.time(), 3),
+        "from_hero": from_hero,
+        "to_hero": to_hero,
+        "type": msg_type,
+        "task_id": task_id,
+        "thread_id": thread_id or f"thr-{msg_id}",
+        "reply_to": reply_to,
+        "reply_needed": reply_needed,
+        "ttl_s": ttl_s,
+        "escalated": False,
+        "body": body,
+    }
+    ok, errs = validate_message_envelope(env)
+    if not ok:
+        return ToolResult(ok=False, error_code="INVALID_MESSAGE_SCHEMA", data=errs)
+
+    state_dir = resolve_state_dir(repo_root)
+    base = os.path.join(state_dir, "inbox", to_hero)
+    for d in ("tmp", "new", "cur"):
+        os.makedirs(os.path.join(base, d), exist_ok=True)
+    fname = f"{msg_id}.json"
+    tmp_p = os.path.join(base, "tmp", fname)
+    new_p = os.path.join(base, "new", fname)
+    with open(tmp_p, "w", encoding="utf-8") as f:
+        json.dump(env, f, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp_p, new_p)
+    return ToolResult(ok=True, data=env)
+
+
+def deliver_pending_mail(repo_root: str, now_ts: float | None = None) -> ToolResult:
+    """Orchestrator mail delivery between turns + escalation of unanswered blockers to Fury."""
+    state_dir = resolve_state_dir(repo_root)
+    inbox_root = os.path.join(state_dir, "inbox")
+    if not os.path.isdir(inbox_root):
+        return ToolResult(ok=True, data={"delivered": [], "escalated": []})
+
+    now = now_ts if now_ts is not None else time.time()
+    delivered = []
+    escalated = []
+    for hero in sorted(os.listdir(inbox_root)):
+        new_dir = os.path.join(inbox_root, hero, "new")
+        cur_dir = os.path.join(inbox_root, hero, "cur")
+        if not os.path.isdir(new_dir):
+            continue
+        os.makedirs(cur_dir, exist_ok=True)
+        for fn in sorted(os.listdir(new_dir)):
+            p = os.path.join(new_dir, fn)
+            if not fn.endswith(".json"):
+                continue
+            try:
+                with open(p, encoding="utf-8") as f:
+                    env = json.load(f)
+            except (OSError, json.JSONDecodeError):
+                continue
+            delivered.append(env)
+            expired = bool(
+                env.get("reply_needed")
+                and (now - float(env.get("ts", now))) >= float(env.get("ttl_s", 60))
+            )
+            if (
+                (env.get("type") == "blocker" or expired)
+                and hero != "fury"
+                and not env.get("escalated")
+            ):
+                esc = send_typed_message(
+                    repo_root,
+                    from_hero=env.get("from_hero", hero),
+                    to_hero="fury",
+                    msg_type="blocker",
+                    task_id=env.get("task_id", "unknown"),
+                    body=f"Escalated {env.get('type')} from {env.get('from_hero')}->{hero}: {env.get('body')}",
+                    reply_needed=True,
+                    thread_id=env.get("thread_id", ""),
+                    reply_to=env.get("msg_id"),
+                )
+                if esc.ok:
+                    escalated.append(esc.data)
+            os.replace(p, os.path.join(cur_dir, fn))
+    return ToolResult(ok=True, data={"delivered": delivered, "escalated": escalated})
+
+
 def inbox_op(repo_root: str, sub: str, hero: str, message: str = "") -> ToolResult:
     if not hero or "/" in hero or "\\" in hero or ".." in hero:
         return ToolResult(ok=False, error_code="INVALID_HERO", data=hero)
@@ -159,15 +261,31 @@ def inbox_op(repo_root: str, sub: str, hero: str, message: str = "") -> ToolResu
         os.makedirs(os.path.join(base, d), exist_ok=True)
 
     if sub == "send":
-        msg_id = f"{int(time.time())}.{uuid.uuid4().hex[:8]}.md"
-        tmp_p = os.path.join(base, "tmp", msg_id)
-        new_p = os.path.join(base, "new", msg_id)
-        with open(tmp_p, "w", encoding="utf-8") as f:
-            f.write(message)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_p, new_p)
-        return ToolResult(ok=True, data={"hero": hero, "id": msg_id})
+        try:
+            payload = json.loads(message) if message.strip().startswith("{") else None
+        except json.JSONDecodeError:
+            payload = None
+        if not isinstance(payload, dict):
+            return ToolResult(
+                ok=False,
+                error_code="INVALID_MESSAGE_SCHEMA",
+                data="Message must be JSON with from_hero, to_hero, type, task_id, reply_needed, body",
+            )
+        return send_typed_message(
+            repo_root,
+            from_hero=str(payload.get("from_hero", "")),
+            to_hero=str(payload.get("to_hero", hero)),
+            msg_type=str(payload.get("type", "")),
+            task_id=str(payload.get("task_id", "")),
+            body=str(payload.get("body", "")),
+            reply_needed=bool(payload.get("reply_needed")),
+            thread_id=str(payload.get("thread_id", "")),
+            reply_to=payload.get("reply_to"),
+            ttl_s=int(payload.get("ttl_s", 60)),
+        )
+
+    if sub == "deliver":
+        return deliver_pending_mail(repo_root)
 
     if sub == "list":
         files = sorted(os.listdir(os.path.join(base, "new")))

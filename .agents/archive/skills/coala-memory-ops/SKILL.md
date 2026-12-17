@@ -1,13 +1,26 @@
 ---
 name: coala-memory-ops
-description: Vision, Professor X & Wong's Archive weapon—maintain 3-layer CoALA memory (<200 lines) in `.hq/memory/`, decision logs in `.hq/log.md`, and meeting notes in `.hq/meeting.md`.
+description: Store, score, decay, and AST-prune 3-layer CoALA repo memory in SQLite and markdown.
 ---
 
-# CoALA Memory & Archive Ops (Archive Armory)
+# coala-memory-ops
 
-**Vision** tracks decisions and scorecards, **Professor X** curates `.hq/memory/<hero>.md`, and **Wong** keeps `.hq/meeting.md` and runbooks crisp.
+## When to Use
+Recording durable repo facts, failure lessons, or pruning stale memories.
 
-## Protocol
-1. **3-Layer Memory (Professor X):** Keep `.hq/memory/<hero>.md` under 200 lines across `Semantic` (facts with `valid_from`), `Episodic` (`What failed -> Root cause -> Rule`), and `Procedural` (proven playbooks). Prune stale lines before appending.
-2. **Decision & PIP Audit (Vision):** Record architecture/scope decisions in `.hq/log.md` and any PIPs (7 required fields) in `.hq/performance.md`.
-3. **Meeting Serialization (Wong):** Keep `.hq/meeting.md` strictly `[HH:MM] Hero (Dept): short message`.
+## When Not to Use
+Storing temporary scratch notes or secrets.
+
+## Steps
+1. **Tag each entry as `Semantic`, `Episodic`, or `Procedural` with `target_file`.** *Why:* Keeps memory searchable and tied to code.
+2. **Run `avengers memory correct` when a rule fails; promote at >=2 corrections.** *Why:* Demotes bad habits and promotes recurring fixes.
+3. **Run `avengers memory prune` after refactors to mark AST-changed files stale.** *Why:* Stops outdated advice from misleading Heroes.
+
+## Common Mistakes
+Saving secrets or unverified guesses into memory.
+
+## How to Check
+`avengers memory list <hero>` shows active entries and compiled `.hq/memory/<hero>.md` <200 lines.
+
+## Example
+`avengers memory add thor "Use unittest.TestCase in evals" scripts/run_eval_suite.py`

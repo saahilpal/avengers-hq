@@ -1,18 +1,26 @@
 ---
 name: tdd-synap-build
-description: Iron Man & Thor's engineering weapon—map codebases deterministically with `synap`, offload boilerplate to `Jarvis-Lite`, build in small clean chunks with TDD, and run linters/tests.
+description: Build features in small isolated worktrees using red-green TDD, loop breakers, and clean verification before merge.
 ---
 
-# TDD & Synap Build (Forge Armory)
+# tdd-synap-build
 
-**Iron Man** architects lean, deterministic systems; **Thor** strikes with test-first, production-grade code.
+## When to Use
+Implementing any bugfix, CLI command, or multi-file feature.
 
-## Weapons & Tools
-- `avengers map` (`synap skeleton` / `synap` AST queries) — Locate symbols and blast radius before reading files.
-- `avengers intern` (**Jarvis-Lite**) — Offload routine summaries and boilerplate locally when Ollama is running.
-- `ruff`, `pytest`, `npm test`, `avengers verify` — Deterministic lint and test proof.
+## When Not to Use
+Pure documentation edits or read-only research.
 
-## Protocol
-1. **Map First (Iron Man):** Run `avengers map` and read only the exact target lines. Never duplicate existing repo helpers.
-2. **Test First (Thor):** Write or run the failing test before implementing, keep diffs small (~100-line logical chunks), and fail loudly—no stubs, no `TODO`s, no silent fallbacks.
-3. **Self-Check:** Run `avengers verify` and stage handoff in `.hq/inbox/forge.md` before calling **Assurance**.
+## Steps
+1. **Write a failing test first, watch it fail, then write minimal code to pass.** *Why:* Proves the test actually catches the bug.
+2. **Work inside an isolated Git worktree with explicit `owned_files`.** *Why:* Prevents parallel workers from overwriting each other.
+3. **Stop after 3 failed fixes on the same error and send a `blocker` to Fury.** *Why:* Prevents thrashing and wasted tokens.
+
+## Common Mistakes
+Writing implementation before the test; editing files outside `owned_files`.
+
+## How to Check
+`avengers verify` exits `0` with real test assertions.
+
+## Example
+`avengers spawn --contract contract.json` -> failing test -> fix -> `avengers verify`.

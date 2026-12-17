@@ -1,5 +1,6 @@
-"""Parallel worktree swarm: spawn, stream-level circuit breaker, merge queue, and reap."""
+"""Parallel worktree swarm: contract-validated spawn, flock leases, loop breakers, merge queue, and reap."""
 
+import fcntl
 import json
 import os
 import select
@@ -9,8 +10,8 @@ import signal
 import subprocess
 import time
 
-from .contracts import ToolResult, resolve_state_dir
-from .security_verify import cmd_verify
+from .contracts import ToolResult, resolve_state_dir, validate_assignment
+from .quarantine import safe_git_cmd
 
 HARNESS_PRESETS = {
     "codex": "codex exec --sandbox workspace-write --json {prompt}",
@@ -33,6 +34,12 @@ def _leases_path(repo_root: str) -> str:
     return os.path.join(state_dir, ".swarm-leases.json")
 
 
+def _leases_lock_path(repo_root: str) -> str:
+    state_dir = resolve_state_dir(repo_root)
+    os.makedirs(state_dir, exist_ok=True)
+    return os.path.join(state_dir, ".swarm-leases.lock")
+
+
 def _load_leases(repo_root: str) -> dict:
     p = _leases_path(repo_root)
     if os.path.exists(p):
@@ -45,8 +52,13 @@ def _load_leases(repo_root: str) -> dict:
 
 
 def _save_leases(repo_root: str, data: dict) -> None:
-    with open(_leases_path(repo_root), "w", encoding="utf-8") as f:
+    p = _leases_path(repo_root)
+    tmp = f"{p}.tmp.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, p)
 
 
 def _copy_worktreeinclude(repo_root: str, wt_path: str) -> None:
@@ -85,50 +97,64 @@ def _kill_pg(proc: subprocess.Popen) -> None:
 
 
 def spawn_worker(
-    repo_root: str, task_id: str, cmd_str: str, timeout_s: int = 120
+    repo_root: str,
+    task_id: str,
+    cmd_str: str,
+    timeout_s: int = 120,
+    assignment: dict | None = None,
+    require_contract: bool = False,
 ) -> ToolResult:
+    if require_contract or assignment is not None:
+        ok_c, errs = validate_assignment(assignment or {})
+        if not ok_c:
+            return ToolResult(
+                ok=False,
+                error_code="CONTRACT_VALIDATION_FAILED",
+                data={
+                    "errors": errs,
+                    "hint": "Provide goal, why, context, owned_files, tools, skills, limits, done_check, report_to, cmd.",
+                },
+            )
+
     wt_dir = os.path.join(repo_root, ".worktrees", task_id)
     branch = f"swarm/{task_id}"
     if not os.path.exists(wt_dir):
-        r = subprocess.run(
-            ["git", "-C", repo_root, "worktree", "add", "-b", branch, wt_dir],
-            check=False,
-            text=True,
-            capture_output=True,
-        )
+        r = safe_git_cmd(repo_root, "worktree", "add", "-b", branch, wt_dir)
         if r.returncode != 0:
             return ToolResult(
                 ok=False, error_code="WORKTREE_FAILED", data=r.stderr.strip()
             )
     _copy_worktreeinclude(repo_root, wt_dir)
 
-    leases = _load_leases(repo_root)
-    used_ports = {w.get("port", 0) for w in leases["workers"].values()}
-    port = 8100
-    while port in used_ports:
-        port += 1
-    env = os.environ.copy()
-    env["PORT"] = str(port)
+    with open(_leases_lock_path(repo_root), "w", encoding="utf-8") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        leases = _load_leases(repo_root)
+        used_ports = {w.get("port", 0) for w in leases["workers"].values()}
+        port = 8100
+        while port in used_ports:
+            port += 1
+        env = os.environ.copy()
+        env["PORT"] = str(port)
 
-    proc = subprocess.Popen(
-        shlex.split(cmd_str),
-        cwd=wt_dir,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        start_new_session=True,
-    )
-    leases["workers"][task_id] = {
-        "pid": proc.pid,
-        "branch": branch,
-        "worktree": wt_dir,
-        "port": port,
-        "retries": 0,
-        "status": "running",
-    }
-    _save_leases(repo_root, leases)
+        proc = subprocess.Popen(
+            shlex.split(cmd_str),
+            cwd=wt_dir,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            start_new_session=True,
+        )
+        leases["workers"][task_id] = {
+            "pid": proc.pid,
+            "branch": branch,
+            "worktree": wt_dir,
+            "port": port,
+            "retries": 0,
+            "status": "running",
+        }
+        _save_leases(repo_root, leases)
 
     last_calls: list[tuple[str, str]] = []
     last_errors: list[str] = []
@@ -180,10 +206,14 @@ def spawn_worker(
     rc = proc.wait()
     if proc.stdout:
         proc.stdout.close()
-    leases["workers"][task_id]["status"] = (
-        "failed" if (killed_reason or rc != 0) else "done"
-    )
-    _save_leases(repo_root, leases)
+    with open(_leases_lock_path(repo_root), "w", encoding="utf-8") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        leases = _load_leases(repo_root)
+        if task_id in leases["workers"]:
+            leases["workers"][task_id]["status"] = (
+                "failed" if (killed_reason or rc != 0) else "done"
+            )
+            _save_leases(repo_root, leases)
     if killed_reason:
         return ToolResult(
             ok=False,
@@ -203,67 +233,92 @@ def spawn_worker(
     )
 
 
-def merge_worker(repo_root: str, task_id: str) -> ToolResult:
+def merge_worker(
+    repo_root: str, task_id: str, require_review: bool = False
+) -> ToolResult:
     branch = f"swarm/{task_id}"
-    r = subprocess.run(
-        ["git", "-C", repo_root, "merge", "--no-commit", "--no-ff", branch],
-        check=False,
-        text=True,
-        capture_output=True,
-    )
-    if r.returncode != 0:
-        subprocess.run(
-            ["git", "-C", repo_root, "merge", "--abort"],
-            check=False,
-            capture_output=True,
+    branch_sha = safe_git_cmd(repo_root, "rev-parse", branch).stdout.strip()
+    if not branch_sha:
+        return ToolResult(ok=False, error_code="BRANCH_NOT_FOUND", data=branch)
+
+    if require_review:
+        receipt_path = os.path.join(
+            resolve_state_dir(repo_root), "reviews", f"{task_id}.json"
         )
+        if not os.path.exists(receipt_path):
+            return ToolResult(
+                ok=False,
+                error_code="STAGE_SKIPPED",
+                data=f"Missing independent review receipt for {task_id}",
+            )
+        try:
+            with open(receipt_path, encoding="utf-8") as rf:
+                receipt = json.load(rf)
+        except (OSError, json.JSONDecodeError):
+            return ToolResult(
+                ok=False, error_code="STAGE_SKIPPED", data="Corrupt review receipt"
+            )
+        if (
+            receipt.get("verdict") != "APPROVE"
+            or receipt.get("commit_sha") != branch_sha
+        ):
+            return ToolResult(
+                ok=False,
+                error_code="ASSURANCE_VETO",
+                data=receipt,
+            )
+
+    ahead = safe_git_cmd(
+        repo_root, "rev-list", "--count", f"HEAD..{branch}"
+    ).stdout.strip()
+    if ahead == "0":
+        return ToolResult(ok=True, data={"status": "NO_OP", "branch": branch})
+
+    r = safe_git_cmd(repo_root, "merge", "--no-commit", "--no-ff", branch)
+    if r.returncode != 0:
+        safe_git_cmd(repo_root, "merge", "--abort")
         return ToolResult(
             ok=False,
             error_code="MERGE_CONFLICT",
             retryable=False,
             data=r.stdout + r.stderr,
         )
-    c = subprocess.run(
-        ["git", "-C", repo_root, "commit", "-m", f"Merge {branch}"],
-        check=False,
-        text=True,
-        capture_output=True,
-    )
+    c = safe_git_cmd(repo_root, "commit", "-m", f"Merge {branch}")
     return ToolResult(
         ok=c.returncode == 0,
         error_code=None if c.returncode == 0 else "COMMIT_FAILED",
-        data=c.stdout.strip(),
+        data=c.stdout.strip() or c.stderr.strip(),
     )
 
 
 def reap_workers(repo_root: str) -> ToolResult:
-    leases = _load_leases(repo_root)
-    reaped = []
-    for tid, info in list(leases["workers"].items()):
-        pid = info.get("pid")
-        alive = False
-        if pid:
-            try:
-                os.kill(pid, 0)
-                alive = True
-            except (ProcessLookupError, PermissionError):
-                alive = False
-        if not alive and info.get("status") in {"running", "failed"}:
-            info["retries"] = info.get("retries", 0) + 1
-            if info["retries"] > 2:
-                wt_dir = info.get("worktree")
-                if wt_dir and os.path.isdir(wt_dir):
-                    shutil.rmtree(wt_dir, ignore_errors=True)
-                leases["dead_letter"][tid] = info
-                del leases["workers"][tid]
-                reaped.append({"task_id": tid, "action": "dead_letter"})
-            else:
-                info["status"] = "retry_ready"
-                reaped.append({"task_id": tid, "action": "retry_ready"})
-    _save_leases(repo_root, leases)
-    subprocess.run(
-        ["git", "-C", repo_root, "worktree", "prune"], check=False, capture_output=True
-    )
+    with open(_leases_lock_path(repo_root), "w", encoding="utf-8") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        leases = _load_leases(repo_root)
+        reaped = []
+        for tid, info in list(leases["workers"].items()):
+            pid = info.get("pid")
+            alive = False
+            if pid:
+                try:
+                    os.kill(pid, 0)
+                    alive = True
+                except (ProcessLookupError, PermissionError):
+                    alive = False
+            if not alive and info.get("status") in {"running", "failed"}:
+                info["retries"] = info.get("retries", 0) + 1
+                if info["retries"] > 2:
+                    wt_dir = info.get("worktree")
+                    if wt_dir and os.path.isdir(wt_dir):
+                        shutil.rmtree(wt_dir, ignore_errors=True)
+                    leases["dead_letter"][tid] = info
+                    del leases["workers"][tid]
+                    reaped.append({"task_id": tid, "action": "dead_letter"})
+                else:
+                    info["status"] = "retry_ready"
+                    reaped.append({"task_id": tid, "action": "retry_ready"})
+        _save_leases(repo_root, leases)
+    safe_git_cmd(repo_root, "worktree", "prune")
     return ToolResult(ok=True, data={"reaped": reaped})
 
 
@@ -273,26 +328,25 @@ def tier3_gate(
     task_id: str,
     impl_cmd: str,
     checker_cmd: str | None = None,
+    impl_hero: str = "thor",
+    reviewer_hero: str = "daredevil",
 ) -> ToolResult:
-    """Tier 3 Evaluator-Optimizer + Assurance Gate: Implementer -> fresh Assurance -> Merge."""
+    """Tier 3 Evaluator-Optimizer + Independent Fresh-Context Assurance Gate -> Merge."""
+    from .review_gate import run_independent_review
+
     impl = spawn_worker(repo_root, task_id, impl_cmd)
     if not impl.ok:
         return impl
     wt_dir = os.path.join(repo_root, ".worktrees", task_id)
-    if checker_cmd:
-        chk = subprocess.run(
-            shlex.split(checker_cmd),
-            cwd=wt_dir,
-            check=False,
-            text=True,
-            capture_output=True,
-        )
-        if chk.returncode != 0:
-            return ToolResult(
-                ok=False, error_code="ASSURANCE_VETO", data=chk.stdout + chk.stderr
-            )
-    else:
-        chk = cmd_verify(wt_dir, hq_root)
-        if not chk.ok:
-            return ToolResult(ok=False, error_code="ASSURANCE_VETO", data=chk.data)
-    return merge_worker(repo_root, task_id)
+    rev = run_independent_review(
+        repo_root,
+        hq_root,
+        task_id,
+        impl_hero=impl_hero,
+        reviewer_hero=reviewer_hero,
+        target_dir=wt_dir,
+        checker_cmd=checker_cmd,
+    )
+    if not rev.ok:
+        return rev
+    return merge_worker(repo_root, task_id, require_review=True)

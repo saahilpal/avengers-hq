@@ -1,13 +1,26 @@
 ---
 name: frozen-prd-spec
-description: Captain America's spec weapon—turn short human requests into clear PRDs, edge-case matrices, and frozen Acceptance Criteria on `.hq/board.md` before Forge writes code.
+description: Turn messy requests into a short spec with frozen runnable acceptance criteria and explicit non-goals on board.md.
 ---
 
-# Frozen PRD & Spec (Product Armory)
+# frozen-prd-spec
 
-**Captain America** turns short, ambiguous requests into rock-solid requirements so **Iron Man** and **Thor** never build the wrong thing.
+## When to Use
+Before coding any `medium` or `large` feature.
 
-## Protocol
-1. **Clarify & Surface Assumptions:** List what is known vs assumed. Push back with evidence if a simpler design solves the boss's goal.
-2. **Freeze Acceptance Criteria:** Define concrete, testable pass/fail criteria (happy path, error states, auth/permission boundaries, performance/reliability bars).
-3. **Lock on Board:** Record the frozen criteria on `.hq/board.md` via `avengers board add`. Scope changes require **Nick Fury** + human approval.
+## When Not to Use
+Tiny 1-function edits with obvious behavior.
+
+## Steps
+1. **List explicit `in_scope`, `non_goals`, and runnable `done_check` commands.** *Why:* Stops scope creep mid-build.
+2. **Lock criteria on `.hq/board.md` via `avengers board add`.** *Why:* Gives Assurance an objective bar to test against.
+3. **Freeze acceptance test hashes with `avengers freeze-tests`.** *Why:* Prevents workers from weakening tests to pass.
+
+## Common Mistakes
+Vague criteria like 'works well' instead of a runnable command.
+
+## How to Check
+`avengers board list` shows frozen acceptance criteria.
+
+## Example
+`avengers board add T-1 thor "Tier 2" "Add WAL mode" "pytest tests/test_db.py exits 0"`

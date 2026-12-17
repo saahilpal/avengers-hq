@@ -1,0 +1,27 @@
+name: Avengers HQ CI
+
+on:
+  push:
+    branches: [main, "feat/*"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install ruff
+        run: pip install ruff
+      - name: Lint & Validate HQ
+        run: |
+          ruff check .
+          python3 scripts/validate-hq.py
+      - name: Run v2 & Eval Suite (Anti-Tamper)
+        run: |
+          python3 scripts/test-hq-v2.py
+          python3 scripts/run_eval_suite.py /tmp/ci_eval.json
+          python3 -c "import json; d=json.load(open('/tmp/ci_eval.json')); print(d['tuning_passed'], d['held_out_passed']); assert d['held_out_passed'] == d['held_out_total']"

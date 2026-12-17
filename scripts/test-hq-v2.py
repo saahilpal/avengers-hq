@@ -227,7 +227,17 @@ class AvengersV2EdgeCaseTests(unittest.TestCase):
             )
             self.assertTrue(skill_op(tmp, HQ_ROOT, "audit").ok)
 
-            msg = inbox_op(tmp, "send", "thor", "Build feature")
+            msg_payload = json.dumps(
+                {
+                    "from_hero": "fury",
+                    "to_hero": "thor",
+                    "type": "handoff",
+                    "task_id": "T-8",
+                    "reply_needed": False,
+                    "body": "Build feature",
+                }
+            )
+            msg = inbox_op(tmp, "send", "thor", msg_payload)
             self.assertTrue(msg.ok)
             lst = inbox_op(tmp, "list", "thor").data["new"]
             self.assertEqual(len(lst), 1)
@@ -405,7 +415,7 @@ class AvengersV2EdgeCaseTests(unittest.TestCase):
                 check=True,
                 capture_output=True,
             )
-            dag = plan_mission_dag("fix app", mission_id="m-test")
+            dag = plan_mission_dag(tmp, HQ_ROOT, "fix app", mission_id="m-test")
             cap = compile_context_capsule(tmp, HQ_ROOT, "m-test", dag["nodes"][0])
             self.assertTrue(os.path.exists(cap))
 

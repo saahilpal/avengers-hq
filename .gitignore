@@ -5,3 +5,6 @@ __pycache__/
 .team/results.tsv
 .team/coala_memory.db
 .worktrees/
+.synapse/
+.synapse/*-wal
+.synapse/*-shm

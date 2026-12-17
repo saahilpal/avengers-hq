@@ -278,10 +278,16 @@ def main() -> int:
         path = os.path.join(HQ, rel)
         with open(path, encoding="utf-8") as f:
             txt = f.read()
-        if "## My Persona" not in txt:
-            errors.append(f"{rel}: missing '## My Persona'")
-        if "## 15." not in txt and "15. Activation" not in txt:
-            errors.append(f"{rel}: missing section 15")
+        for sec in (
+            "## When to Use",
+            "## When Not to Use",
+            "## Steps",
+            "## Common Mistakes",
+            "## How to Check",
+            "## Example",
+        ):
+            if sec not in txt:
+                errors.append(f"{rel}: missing '{sec}'")
         if "None live yet" in txt:
             errors.append(
                 f"{rel}: still says 'None live yet' instead of live department weapon"

@@ -358,6 +358,7 @@ EOF
   ensure_exclude ".hq/"
   ensure_exclude ".agents/skills/"
   ensure_exclude ".worktrees/"
+  ensure_exclude ".synap/"
 
   echo "Avengers HQ assembled in $REPO_ROOT (.hq/ + department weapons active, zero git pollution)."
 }
@@ -390,6 +391,7 @@ cmd_boot() {
 
 cmd_map() {
   require_git_repo
+  ensure_exclude ".synap/"
   if command -v synap >/dev/null 2>&1; then
     (cd "$REPO_ROOT" && synap skeleton .) || (cd "$REPO_ROOT" && git ls-files | head -n 80)
   else
@@ -497,7 +499,7 @@ case "$CMD" in
     shift
     python3 "$HQ_ROOT/scripts/hq-cli.py" "${REPO_ROOT:-$HQ_ROOT}" "$HQ_ROOT" wire "$@"
     ;;
-  board|inbox|spawn|gate|memory|merge|reap|skill|audit|de-slop|evolve|run|freeze-tests)
+  board|inbox|spawn|gate|memory|merge|reap|skill|audit|de-slop|evolve|run|freeze-tests|meeting|mcp|crawl)
     require_git_repo
     sub="$1"
     shift

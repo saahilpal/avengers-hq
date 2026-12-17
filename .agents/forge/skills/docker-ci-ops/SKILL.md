@@ -1,13 +1,26 @@
 ---
 name: docker-ci-ops
-description: Thor & Punisher's Docker and CI/CD weapon—use for Dockerfiles, Compose, and GitHub Actions; enforces multi-stage builds, non-root containers, pinned versions, and zero leaked secrets.
+description: Configure minimal Dockerfiles, localhost-bound services, GitHub Actions CI, and MCP tool health/retry pipelines.
 ---
 
-# Docker & CI/CD Ops (Forge + Chaos Tech Weapon)
+# docker-ci-ops
 
-**Thor** ships reproducible builds; **Punisher** closes CI/CD supply-chain and permission gaps.
+## When to Use
+Editing `Dockerfile`, `.github/workflows/*.yml`, CI checks, or MCP tool infrastructure.
 
-## Rules
-1. **Containers:** Use multi-stage builds, `.dockerignore`, pinned base tags, and a non-root `USER` in runtime stages. Never bake secrets or `.env` files into images.
-2. **CI Pipelines:** Pin third-party Actions or tool versions, use minimal `permissions:` (`contents: read`), and never pass untrusted PR titles/bodies directly into shell `run:` interpolation.
-3. **Verify:** Validate locally (`docker build`, `gh run view`) before claiming green.
+## When Not to Use
+Application business logic with no infra/CI changes.
+
+## Steps
+1. **Pin base image tags and run containers as non-root bound to `127.0.0.1`.** *Why:* Reduces supply-chain and exposure risk.
+2. **Run the same lint, unit, and eval checks in CI that run locally.** *Why:* Prevents local-only passes.
+3. **Add timeouts, retries with backoff, and fallbacks to external tool calls.** *Why:* Prevents hung pipelines.
+
+## Common Mistakes
+Using `:latest` tags; binding debug servers to `0.0.0.0` without auth.
+
+## How to Check
+CI workflow syntax is valid and local check commands pass.
+
+## Example
+Add `ci.yml` running `ruff check .`, `validate-hq.py`, and `run_eval_suite.py`.

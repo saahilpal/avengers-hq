@@ -1,14 +1,26 @@
 ---
 name: adversarial-redteam
-description: Loki, Black Widow & Punisher's Chaos weapon—hunt edge cases, race conditions, IDOR/SQLi/XSS/SSRF/JWT/secret leaks, and workflow loopholes before code ships.
+description: Hunt edge cases, race conditions, SSRF, prompt injection, secret leaks, and hook bypasses before release.
 ---
 
-# Adversarial Red-Team (Chaos Armory)
+# adversarial-redteam
 
-**Loki** breaks assumptions, **Black Widow** guards auth/secrets/untrusted inputs, and **Punisher** hunts real security and workflow gaps.
+## When to Use
+Reviewing security boundaries, untrusted inputs, concurrency, or hooks.
 
-## Protocol
-1. **Edge-Case Stress (Loki):** Probe boundary inputs, empty/null/Unicode payloads, concurrency races, and `set -euo pipefail` traps.
-2. **Security Boundary Audit (Black Widow):** Check auth checks, IDORs, injection (SQLi/XSS/command), SSRF, path traversal, and hardcoded secrets.
-3. **Workflow Gap Hunt (Punisher):** Test whether hooks, CLI flags, permissions, or fallbacks can be bypassed silently.
-4. **Report:** Log reproducible findings with `file:line` in `.hq/inbox/chaos.md`—never leave a P0 gap unpatched.
+## When Not to Use
+Routine formatting or typo fixes.
+
+## Steps
+1. **Test malformed JSON, `..` path traversal, symlinks, and concurrent writes.** *Why:* AI code often only handles clean inputs.
+2. **Check `avengers audit` for MCP03 hidden Unicode and hardcoded secrets.** *Why:* Catches invisible instruction smuggling.
+3. **Fail closed on hook parse errors or missing receipts.** *Why:* Fail-open security hooks can be bypassed.
+
+## Common Mistakes
+Testing only happy paths; ignoring symlink or race conditions.
+
+## How to Check
+`avengers audit` returns `ok: true` with `0` CRITICAL/HIGH findings.
+
+## Example
+Send malformed JSON to `hooks/avengers-hook.py PreToolUse` and verify exit code `2`.

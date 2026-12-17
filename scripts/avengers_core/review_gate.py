@@ -1,0 +1,103 @@
+"""Independent fresh-context Hero Review Gate (`daredevil`, `hawkeye`, `black-panther`)."""
+
+import json
+import os
+
+from .board_cas import send_typed_message
+from .contracts import ToolResult, resolve_state_dir
+from .deslop import run_deslop
+from .quarantine import safe_git_cmd
+from .security_verify import cmd_audit, cmd_verify
+
+
+def run_independent_review(
+    repo_root: str,
+    hq_root: str,
+    task_id: str,
+    impl_hero: str,
+    reviewer_hero: str = "daredevil",
+    target_dir: str | None = None,
+    checker_cmd: str | None = None,
+) -> ToolResult:
+    """Run fresh-context independent review (reviewer != implementer) and write SHA-bound receipt."""
+    if reviewer_hero.lower() == impl_hero.lower():
+        return ToolResult(
+            ok=False,
+            error_code="REVIEWER_CONFLICT",
+            data=f"Reviewer '{reviewer_hero}' cannot be the same Hero as implementer '{impl_hero}'.",
+        )
+
+    work_dir = target_dir or repo_root
+    commit_sha = safe_git_cmd(work_dir, "rev-parse", "HEAD").stdout.strip()
+    blocking: list[str] = []
+    proof: list[str] = []
+
+    if checker_cmd:
+        import shlex
+        import subprocess
+
+        chk = subprocess.run(
+            shlex.split(checker_cmd),
+            cwd=work_dir,
+            check=False,
+            text=True,
+            capture_output=True,
+            timeout=120,
+        )
+        if chk.returncode != 0:
+            blocking.append(
+                f"checker_cmd failed (rc={chk.returncode}): {(chk.stdout + chk.stderr)[:300]}"
+            )
+        else:
+            proof.append("checker_cmd rc=0")
+    else:
+        ver = cmd_verify(work_dir, hq_root)
+        if not ver.ok:
+            blocking.append(f"verify failed ({ver.error_code}): {str(ver.data)[:300]}")
+        else:
+            proof.append("avengers verify rc=0")
+
+    aud = cmd_audit(work_dir)
+    if not aud.ok:
+        blocking.append(f"audit failed ({aud.error_code}): {aud.data}")
+    else:
+        proof.append("avengers audit rc=0")
+
+    slop = run_deslop(work_dir)
+    if not slop.ok:
+        blocking.append(f"de-slop failed ({slop.error_code}): {slop.data}")
+    else:
+        proof.append("avengers de-slop rc=0")
+
+    verdict = "APPROVE" if not blocking else "VETO"
+    receipt = {
+        "task_id": task_id,
+        "verdict": verdict,
+        "reviewer": reviewer_hero,
+        "impl_hero": impl_hero,
+        "commit_sha": commit_sha,
+        "blocking_issues": blocking,
+        "proof_checked": proof,
+        "fresh_context": True,
+    }
+
+    state_dir = resolve_state_dir(repo_root)
+    rdir = os.path.join(state_dir, "reviews")
+    os.makedirs(rdir, exist_ok=True)
+    rpath = os.path.join(rdir, f"{task_id}.json")
+    with open(rpath, "w", encoding="utf-8") as f:
+        json.dump(receipt, f, indent=2)
+
+    if verdict != "APPROVE":
+        send_typed_message(
+            repo_root,
+            from_hero=reviewer_hero,
+            to_hero=impl_hero,
+            msg_type="blocker",
+            task_id=task_id,
+            body=f"Review VETO by {reviewer_hero}: {'; '.join(blocking)}",
+            reply_needed=True,
+        )
+        return ToolResult(ok=False, error_code="ASSURANCE_VETO", data=receipt)
+
+    return ToolResult(ok=True, data=receipt)

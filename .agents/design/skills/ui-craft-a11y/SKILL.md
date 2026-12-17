@@ -1,13 +1,26 @@
 ---
 name: ui-craft-a11y
-description: Shuri & Scarlet Witch's UI/UX weapon—design clear flows, loading/empty/error states, crisp typography/spacing, and WCAG accessibility without generic AI slop.
+description: Design user flows, edge states, design tokens, and WCAG AA accessibility checks for UI components and pages.
 ---
 
-# UI Craft & Accessibility (Design Armory)
+# ui-craft-a11y
 
-**Shuri** architects effortless user journeys; **Scarlet Witch** enforces visual precision, tokens, and accessibility.
+## When to Use
+Building or reviewing any frontend UI, form, layout, or design system.
 
-## Protocol
-1. **State Completeness (Shuri):** Every screen/component must handle `loading`, `empty`, `error`, `disabled`, and `success` states plus keyboard navigation.
-2. **Visual Discipline (Scarlet Witch):** Use consistent spacing scales, clear hierarchy, high contrast (WCAG AA), >=44px touch targets, and zero unrequested decorative clutter.
-3. **Verify:** Check rendered UI with real browser/a11y tools (`playwright-cli` / Chrome DevTools) before handing off to Assurance.
+## When Not to Use
+Backend-only scripts, CLI tools, or database migrations.
+
+## Steps
+1. **Map empty, loading, error, and success states before styling.** *Why:* Most UI bugs live in non-happy states.
+2. **Use semantic HTML, keyboard focus order, and >=4.5:1 contrast.** *Why:* Avoids inaccessible clickable divs.
+3. **Verify live rendered DOM and ARIA snapshots, not just CSS files.** *Why:* Static CSS review misses layout overlap.
+
+## Common Mistakes
+Hardcoding colors instead of tokens; skipping keyboard navigation.
+
+## How to Check
+0 WCAG AA violations and clean keyboard tab flow.
+
+## Example
+Check form error announcement with `aria-describedby` and visible focus ring.

@@ -1,13 +1,26 @@
 ---
 name: frontend-react-next
-description: Shuri & Scarlet Witch's React/Next.js weapon—use for web UIs, components, and forms; enforces server/client boundaries, loading/empty/error states, WCAG a11y, and browser verification.
+description: Build accessible React and Next.js components, forms, and state flows with clean server/client boundaries.
 ---
 
-# Frontend React & Next.js (Design + Forge Tech Weapon)
+# frontend-react-next
 
-**Shuri** & **Scarlet Witch** build crisp, fast, accessible interfaces with zero generic AI slop.
+## When to Use
+Building React/Next.js UI components, forms, hooks, or pages.
 
-## Rules
-1. **Server vs Client:** Keep data fetching, secrets, and heavy deps on the server; add `'use client'` only at interactive leaf components.
-2. **Complete States:** Every view must handle `loading`, `empty`, `error`, and `success` states, with semantic HTML (`<button>`, `<label>`, `<dialog>`), keyboard focus, and WCAG AA contrast.
-3. **Verify:** Run build/typecheck (`npm run build` / `tsc --noEmit`) and inspect rendered UI with `playwright-cli` or browser tools before shipping.
+## When Not to Use
+Backend APIs or Python CLI scripts.
+
+## Steps
+1. **Keep components small; push data fetching to server boundaries where supported.** *Why:* Reduces client bundle size and waterfalls.
+2. **Handle loading, empty, and error states on every form/fetch.** *Why:* Prevents blank screens.
+3. **Verify ARIA roles, labels, and keyboard submit/escape behavior.** *Why:* Ensures accessibility.
+
+## Common Mistakes
+Putting `useEffect` fetch loops everywhere; missing `<label>` on form inputs.
+
+## How to Check
+Build, lint, and accessibility checks pass.
+
+## Example
+Build accessible login form with inline validation errors and run `npm test`.

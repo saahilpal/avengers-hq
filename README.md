@@ -2,119 +2,105 @@
 
 # Avengers HQ (`avengers`)
 
-> **One central AI engineering HQ. One command to assemble in any Git repo. Zero `git status` clutter.**
+> **One Python stdlib engineering harness. One command to attach to any Git repo. Zero `git status` clutter.**
 
-Avengers HQ turns any coding assistant (Claude Code, Gemini CLI, Codex, Cursor) into a coordinated, high-discipline engineering team. Keep all agent definitions, research, and security playbooks in one central repo (`~/avengers-hq`), attach them to any project with `avengers assemble`, and keep every target repository 100% clean using `.git/info/exclude`.
+Avengers HQ turns AI coding assistants (Claude Code, Gemini CLI, Codex, Cursor, OpenCode, Aider) into a coordinated team driven by **code, not markdown wishes**. Every stage, assignment contract, Maildir message, 2-round meeting, independent review, and eval lock is enforced in Python 3 stdlib (`scripts/avengers_core/`), with `crawl4ai==0.9.6` as an optional isolated research plugin.
 
 ---
 
-## One-Command Setup
+## Why a Harness Is Needed (What AI Lacks Without One)
 
-### 1. Give this one command to your AI agent
+1. **Context Decay & Anxiety:** Long sessions fill context and cause models to cut corners. Avengers HQ writes state to `events.jsonl` on disk and compiles isolated Context Capsules per Hero.
+2. **Self-Evaluation Bias:** An AI that writes code often approves its own bugs. Avengers HQ blocks every merge unless a fresh-context Hero (`reviewer != impl_hero`) runs `verify`, `audit`, and `de-slop` and signs a SHA-matched receipt.
+3. **Guessing Incomplete Specs:** Without a contract, models guess missing paths and checks. `spawn_worker` rejects any assignment missing `goal`, `owned_files`, `tools`, `skills`, `limits`, `done_check`, or `report_to`.
+4. **Tool & Skill Bloat:** Loading every MCP schema and `SKILL.md` upfront floods context. Startup exposes only names and 1-line descriptions; full schemas and skills load on demand.
+5. **Overfitting Self-Improvement:** `avengers evolve` locks `evals/tasks.json` with SHA-256, tests on `tuning`, confirms on `held_out`, and reverts on any regression.
 
-Paste this into Claude Code, Gemini CLI, Codex, or Cursor:
+---
 
-```text
-Clone https://github.com/saahilpal/avengers-hq.git to ~/avengers-hq, run ./install.sh, and then run `avengers assemble` inside my current repo.
-```
-
-### 2. Or run one command in your terminal
-
-**Shell one-liner (no Node required):**
-```bash
-curl -fsSL https://raw.githubusercontent.com/saahilpal/avengers-hq/main/install.sh | bash
-```
-
-**Or install as an npm CLI package:**
-```bash
-npm install -g github:saahilpal/avengers-hq
-```
-
-### 3. Assemble in any Git project
+## Quickstart
 
 ```bash
+# 1. Install CLI (~/.local/bin/avengers and ~/.local/bin/fury)
+git clone https://github.com/saahilpal/avengers-hq.git ~/avengers-hq
+cd ~/avengers-hq && ./install.sh
+
+# 2. Attach cleanly to any Git repo (hidden via .git/info/exclude)
 cd /path/to/your-project
 avengers assemble
-```
 
-Other commands:
-```bash
-avengers run "<mission>"   # Run 9-stage Superpowers mission (--resume <id>)
-avengers wire <provider>   # Wire Ollama, LM Studio, vLLM, OpenAI, Anthropic, Gemini
-avengers doctor | status   # Check capabilities, hooks, skills, and Jarvis-Lite
-avengers board | inbox     # DAG CAS board + Maildir inbox
-avengers memory | skill    # CoALA SQLite memory + .hq/skills.toml manager
-avengers spawn | gate | merge | reap  # Worktree swarm + Assurance gate
-avengers de-slop | evolve | audit | verify  # Anti-slop, safe evolution, MCP03/ratchet checks
-avengers intern "<prompt>" # Offload low-tier task to local Jarvis-Lite (Ollama)
-avengers map | boot | detach  # synap AST map, SessionStart, or clean detach
+# 3. Run an autonomous mission
+avengers run "Add multiply helper and unit test"
+
+# 4. Detach cleanly anytime (preserves .hq/ logs & memory)
+avengers detach
 ```
 
 ---
 
-## Meet the Avengers
+## Real Example Run
 
-![Avengers HQ Units](assets/avengers-team-poster.jpg)
-
-Every member has one clear job, a 5-person researched playbook, and zero overlap.
-
-| Unit | Avenger | Role | How They Work |
-| :--- | :--- | :--- | :--- |
-| **Leadership** | **Nick Fury** | CEO & Director | Takes your short goal, hunts edge cases first, sets the plan and budget, and is the only one who talks to you (5 lines max). |
-| **Research** | **Spider-Man** | Tech & Trend Scout | Scans GitHub, web docs, X, Reddit, LinkedIn, and Instagram for useful tools and new patterns. |
-| **Research** | **Doctor Strange** | Fact-Checker | Rejects hype—verifies every claim against primary docs, source code, and real benchmarks, or marks it `unknown`. |
-| **Product** | **Captain America** | Product Lead | Turns your idea into a clear spec and locks acceptance criteria on `.team/board.md` before coding starts. |
-| **Design** | **Shuri** | UX Architect | Maps user flows, interaction states, and edge cases so nothing feels clunky. |
-| **Design** | **Scarlet Witch** | Design & A11y | Keeps spacing, typography, visual consistency, and accessibility sharp. |
-| **Forge** | **Iron Man** | Chief Architect | Designs simple systems, context pipelines, AST repo maps (`synap`), and `Jarvis-Lite` local LLM routing. |
-| **Forge** | **Thor** | Lead Builder | Ships clean code, writes tests first, tunes performance, and prepares releases. |
-| **Chaos** | **Loki** | Edge-Case Breaker | Tries to break assumptions, find race conditions, and trigger weird failure modes before users do. |
-| **Chaos** | **Black Widow** | Security & Privacy | Guards auth boundaries, secrets, permissions, and untrusted-input quarantine. |
-| **Chaos** | **Punisher** | Red-Team Gap Hunter | Uses the `Claude-Red` taxonomy to audit scripts, CI/CD, APIs, and workflows for real holes. |
-| **Chaos** | **Hulk** | Emergency Specialist | Stays off-duty until **you** call `Hulk` by name for an all-out emergency teardown. |
-| **Archive** | **Vision** | Audit & Scorecards | Logs key decisions, tracks team scorecards, and records PIPs in `.team/performance.md`. |
-| **Archive** | **Professor X** | Memory Curator | Keeps repo-scoped 3-layer memory (`.agents/memory/`) clean and retires stale facts. |
-| **Archive** | **Wong** | Runbook Keeper | Organizes `.team/meeting.md`, changelogs, and operational runbooks. |
-| **Assurance** | **Daredevil** | Truth Veto | Checks every fact, file path, and citation against raw files—blocks unverified claims. |
-| **Assurance** | **Hawkeye** | Eval & Test Veto | Checks test coverage and `pass@k` / `pass^k` reliability—blocks flaky work. |
-| **Assurance** | **Black Panther** | Security & Release Veto | Checks permissions, untrusted-input safety, and release risk—blocks unsafe ships. |
-| **Intern Pool** | **Jarvis-Lite** | Local LLM Interns | Runs routine summaries, log filtering, and boilerplate on local models (`ollama`/`vLLM`) to save cloud tokens. |
-| **Specialists** | **Avengers-Reserve** | On-Demand Experts | Spawned per project by Nick Fury (doctor, quant, lawyer, etc.) and retired when the project ends. |
-
-### How a Mission Runs (In Action)
-
-1. **You drop a short message:** *"Add Stripe billing."*
-2. **Nick Fury + Loki + Captain America** map out the edge cases (webhooks, retries, idempotency, refunds) and lock the acceptance bar on `.team/board.md`.
-3. **Jarvis-Lite** (`low` mode) handles boilerplate and doc summaries locally; **Iron Man + Thor** (`medium`/`high`) design and build the code with tests.
-4. **Black Widow + Punisher** probe for security and webhook/auth gaps.
-5. **Daredevil, Hawkeye, and Black Panther** verify raw test output and code independently—if anything fails, the release is blocked until fixed.
-6. **Nick Fury** gives you a 3–5 line summary and everyone goes `off-duty`.
+```text
+$ avengers run "Add multiply helper"
+{
+  "ok": true,
+  "data": {
+    "mission_id": "m-fc05941e",
+    "size": "tiny",
+    "jarvis_calls": 1,
+    "total_nodes": 1,
+    "selected_skills": ["tdd-synap-build", "python-craft"],
+    "verdict": "APPROVE",
+    "report": "Mission m-fc05941e (tiny): PASS.\nProof: avengers verify rc=0, avengers audit rc=0, avengers de-slop rc=0.\nSkills: tdd-synap-build, python-craft.\nUncertain: none. Decision needed: none."
+  }
+}
+```
 
 ---
 
-## How the Team Works Together
+## Architecture
 
 ```mermaid
-flowchart LR
-  Boss["You (Boss)"] --> Fury["Nick Fury (CEO)"]
-  Fury -->|"Plan + Frozen Criteria"| Build["Forge / Product / Design / Research"]
-  Fury -->|"Tier 0 Offload"| Jarvis["Jarvis-Lite (Local LLM)"]
-  Build --> Chaos["Chaos (Loki, Widow, Punisher)"]
-  Chaos --> Assurance["Assurance Veto (Daredevil, Hawkeye, Panther)"]
-  Assurance -->|"PASS"| Ship["Ready for Your Approval"]
+flowchart TD
+  Boss["Human Boss"] --> Intake["1. Intake & Sizing (Nick Fury)"]
+  Intake -->|"tiny"| Work["4. Worktrees & Typed Maildir Inbox"]
+  Intake -->|"medium / large"| Kickoff["2. Kickoff Meeting (<=2 rounds)"]
+  Kickoff --> Research["3. Research (Crawl4AI + Doctor Strange)"]
+  Research --> Work
+  Work -->|"blocker / expired ask"| Intake
+  Work --> Review["5. Fresh-Context Review Gate (Daredevil)"]
+  Review -->|"VETO"| Work
+  Review -->|"APPROVE (HEAD SHA)"| Debrief["6. Debrief, Log (.hq/log.md) & Memory"]
+  Debrief --> Report["7. Short Fury Report (<=5 lines)"]
 ```
-
-1. **Plan → Do → Check → Quit:** Every task gets a plan, step budget, and frozen acceptance criteria on `.team/board.md`. When done, the agent writes its handoff to `.team/inbox/` and goes `off-duty`.
-2. **Auto Mode Switching (`low` / `medium` / `high`):** Agents automatically run in `low` (`Jarvis-Lite` or fast models) for routine tasks, `medium` for features, and `high` only for architecture, security, and Assurance checks.
-3. **Zero Git Pollution:** `avengers assemble` creates `.hq/` (`heroes/`, `board.md`, `meeting.md`, `log.md`, `memory/`, `inbox/`), links all 15 department `SKILL.md` weapons into `.agents/skills/`, exports all 18 named Heroes to `.claude/agents/`, wires `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursor/rules/avengers.mdc`, `opencode.json`, `.aider.conf.yml`, plus Claude/Gemini hooks, and hides them locally via `.git/info/exclude`.
-4. **Simple Human English:** Every Hero talks in plain, short English—no jargon, no filler, and `unknown` whenever something cannot be verified.
-5. **Safe Self-Improvement:** Run `avengers evolve` (or `./scripts/weekly-refresh.sh`) to scan trending repos, run ToxicSkills quarantine + SHA-256 `pass^3` locks, and stage proposals for your approval.
 
 ---
 
-## Validation
+## Commands
 
-```bash
-avengers doctor && avengers audit && avengers verify
-python3 scripts/test-hq-v2.py && python3 scripts/validate-hq.py
-```
+| Command | Purpose |
+| :--- | :--- |
+| `avengers assemble` / `detach` | Attach HQ (`.hq/`, `.agents/skills/`, adapters, hooks) or detach cleanly |
+| `avengers run "<mission>" [--resume <id>]` | Run 8-step mission state machine (`events.jsonl` crash-resumable) |
+| `avengers spawn --contract <json>` | Spawn isolated Git worktree worker after strict contract validation |
+| `avengers gate <id> <impl> [checker]` | Run Tier 3 worker -> fresh-context independent review -> merge |
+| `avengers meeting <id> <kind> <agenda> [heroes]` | Run <=2-round chaired meeting and write minutes + owners |
+| `avengers board {list\|hash\|ready\|add\|done}` | DAG board with `flock` + SHA-256 CAS |
+| `avengers inbox {send\|list\|ack\|deliver} <hero>` | Typed Maildir inbox (`ask/answer/handoff/blocker/disagree/status`) + Fury escalation |
+| `avengers skill {index\|search\|list\|enable\|disable\|audit\|eval}` | 1-line startup index, mid-task search, frontmatter lint, A/B eval |
+| `avengers mcp {list\|health\|load}` | Inventory connected MCP servers, health-check, on-demand role-filtered load |
+| `avengers crawl <url> [hero]` | Optional `crawl4ai==0.9.6` plugin with SSRF block, cache, and quarantine |
+| `avengers memory {add\|correct\|prune\|list} <hero>` | CoALA SQLite 3-layer memory with score decay & AST staleness pruning |
+| `avengers intern "<prompt>"` | Offload bounded `low`-tier tasks to local `Jarvis-Lite` (Ollama) |
+| `avengers wire <provider\|auto>` | Configure local/cloud LLM backend (`ollama`, `openai`, `anthropic`, `gemini`) |
+| `avengers audit` / `verify` / `de-slop` / `evolve` | MCP03/secret audit, test ratchet, anti-slop scan, locked self-improvement |
+| `avengers doctor` / `status` / `boot` / `map` | Health checks, runtime status, `SessionStart`, `synap` AST map |
+
+---
+
+## Harness Limits & Security Notes
+
+- **Parallelism & Loops:** Worktrees cap `timeout_s` (`1..600s`), kill hung process groups (`killpg`), and trip circuit breakers after 4 identical tool calls or 3 identical errors/fixes.
+- **Web & Untrusted Data:** `avengers crawl` blocks private/loopback/link-local IPs (`SSRF_BLOCKED`), strips bidi/zero-width Unicode, redacts secrets, flags prompt injections, and runs with zero shell or credential access.
+- **Hooks (`hooks/avengers-hook.py`):** Fail-closed on malformed JSON (exit 2); blocks `--no-verify`, `git push --force`, destructive `rm`, unverified package installs, and edits to `.git/hooks/`, `.mcp.json`, or `.frozen-tests.json`.
+- **Eval Integrity:** `evals/tasks.json`, `scripts/run_eval_suite.py`, and `security_verify.py` are SHA-256 locked during `evolve` and verified in GitHub Actions CI (`.github/workflows/ci.yml`).

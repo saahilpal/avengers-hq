@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic CLI backend for Avengers HQ v2."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -14,8 +15,11 @@ from avengers_core.contracts import resolve_state_dir
 from avengers_core.deslop import run_deslop
 from avengers_core.evolve import run_evolve
 from avengers_core.llm_wire import wire_provider
+from avengers_core.mcp_router import mcp_op
+from avengers_core.meetings import run_meeting
 from avengers_core.memory_coala import memory_op
 from avengers_core.mission import run_mission
+from avengers_core.research_crawl import crawl_and_cite
 from avengers_core.security_verify import cmd_audit, cmd_verify, freeze_tests
 from avengers_core.skills_mgr import skill_op
 from avengers_core.swarm import (
@@ -293,7 +297,7 @@ def main() -> int:
     if cmd == "spawn":
         if "--help" in rest or "-h" in rest or len(rest) < 2:
             print(
-                "Usage: avengers spawn <task_id> <cmd_str|--harness <name> <prompt>> [timeout_s]",
+                "Usage: avengers spawn <task_id> <cmd_str|--contract <json>> [timeout_s]",
                 file=sys.stderr,
             )
             return 0 if ("--help" in rest or "-h" in rest) else 1
@@ -302,13 +306,29 @@ def main() -> int:
             return _print_res(
                 spawn_worker(repo_root, task_id, build_harness_cmd(harness, prompt))
             )
-        try:
-            timeout_s = int(rest[2]) if len(rest) > 2 else 120
-        except ValueError:
-            print("Error: timeout_s must be an integer.", file=sys.stderr)
-            return 1
+        if "--contract" in rest:
+            idx = rest.index("--contract")
+            if idx + 1 >= len(rest):
+                print("Error: --contract requires JSON string or path", file=sys.stderr)
+                return 1
+            raw_c = rest[idx + 1]
+            if os.path.isfile(raw_c):
+                with open(raw_c, encoding="utf-8") as cf:
+                    c_dict = json.load(cf)
+            else:
+                c_dict = json.loads(raw_c)
+            return _print_res(
+                spawn_worker(
+                    repo_root,
+                    str(c_dict.get("task_id", "")),
+                    str(c_dict.get("cmd", "")),
+                    timeout_s=int((c_dict.get("limits") or {}).get("timeout_s", 120)),
+                    assignment=c_dict,
+                    require_contract=True,
+                )
+            )
         return _print_res(
-            spawn_worker(repo_root, rest[0], rest[1], timeout_s=timeout_s)
+            spawn_worker(repo_root, rest[0], rest[1], require_contract=True)
         )
     if cmd == "gate":
         if len(rest) < 2:
@@ -368,6 +388,32 @@ def main() -> int:
             return 2
         res = run_mission(repo_root, hq_root, prompt, resume_id=resume_id)
         return _print_res(res)
+    if cmd == "meeting":
+        if len(rest) < 3:
+            print(
+                "Usage: avengers meeting <mission_id> <kickoff|debrief|conflict> <agenda> [participants_csv]",
+                file=sys.stderr,
+            )
+            return 1
+        parts = rest[3].split(",") if len(rest) > 3 else ["thor", "stark", "daredevil"]
+        return _print_res(run_meeting(repo_root, rest[0], rest[1], rest[2], parts))
+    if cmd == "mcp":
+        sub = rest[0] if rest else "list"
+        hero = "fury"
+        if "--hero" in rest:
+            hi = rest.index("--hero")
+            if hi + 1 < len(rest):
+                hero = rest[hi + 1]
+        return _print_res(mcp_op(repo_root, sub, rest[1:], hero=hero))
+    if cmd == "crawl":
+        if not rest:
+            print("Usage: avengers crawl <url> [hero]", file=sys.stderr)
+            return 1
+        return _print_res(
+            crawl_and_cite(
+                repo_root, rest[0], hero=rest[1] if len(rest) > 1 else "spiderman"
+            )
+        )
     if cmd == "freeze-tests":
         return _print_res(freeze_tests(repo_root, rest))
     if cmd == "verify":

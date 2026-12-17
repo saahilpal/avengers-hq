@@ -1,14 +1,26 @@
 ---
 name: assurance-veto-gate
-description: Daredevil, Hawkeye & Black Panther's independent veto weapon—verify every file path, raw test run, and security check after the final edit, or issue a hard VETO.
+description: Independent fresh-context review gate that runs tests, audit, and de-slop and vetoes broken or unverified merges.
 ---
 
-# Assurance Veto Gate (Assurance Armory)
+# assurance-veto-gate
 
-**Daredevil** (Truth), **Hawkeye** (Evals & Tests), and **Black Panther** (Security & Release) hold independent veto power. No Hero—not even **Nick Fury**—can silently override a VETO.
+## When to Use
+Before merging any worker branch or marking any mission `DONE`.
 
-## Protocol
-1. **Truth Check (Daredevil):** Verify every cited `file:line`, symbol name, and behavior directly against current files and tool output.
-2. **Reliability Check (Hawkeye):** Run `avengers verify` and targeted tests/linters **after the final edit**; confirm exit code `0` with zero skipped or relaxed assertions.
-3. **Security Check (Black Panther):** Inspect `git diff` for command injection, unquoted paths, secret leaks, or unapproved installs/deletions.
-4. **Verdict:** Output `PASS` or `VETO` with exact commands and observed output.
+## When Not to Use
+Never skip this gate.
+
+## Steps
+1. **Enforce `reviewer_hero != impl_hero` with zero implementer transcript.** *Why:* Prevents self-grading blindness.
+2. **Run `avengers verify`, `avengers audit`, and `avengers de-slop` fresh after the last edit.** *Why:* Old test runs prove nothing.
+3. **Write a SHA-bound receipt; send a `blocker` to the implementer on `VETO`.** *Why:* Blocks merging broken code.
+
+## Common Mistakes
+Trusting 'tests pass' without running them; reviewing your own code.
+
+## How to Check
+`.hq/reviews/<task_id>.json` has `"verdict": "APPROVE"` matching `HEAD` SHA.
+
+## Example
+`avengers gate T-1 "python3 ..."` -> Daredevil runs verify/audit/de-slop -> `APPROVE` or `VETO`.
