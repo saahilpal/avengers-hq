@@ -99,8 +99,8 @@ flowchart TD
 | `avengers audit` / `verify` / `de-slop` / `evolve` | MCP03/secret audit, test ratchet, anti-slop scan, locked self-improvement |
 | `avengers doctor` / `status` / `boot` / `map` | Health checks, runtime status, `SessionStart`, Python AST repo map |
 
-### Slash Commands & 24 Senior Skills
-`avengers assemble` exports `.claude/commands/` (`/intake`, `/plan`, `/review`, `/qa`, `/ship`, `/cost`) and links **24** single-standard `SKILL.md` skills (orchestration, TDD, debugging, API contracts, observability, profiling, browser QA, code review, release discipline, token optimization, security, CoALA memory, and language crafts).
+### Slash Commands & 37 Senior Skills
+`avengers assemble` exports `.claude/commands/` (`/intake`, `/plan`, `/review`, `/qa`, `/ship`, `/cost`) and links **37** single-standard `SKILL.md` skills covering leadership/management (first-principles thinking, creative brainstorming, decision tradeoffs, conflict triage, stakeholder discovery, risk prioritization), harness/context engineering (parallel swarm, context capsules, token optimization), engineering crafts (TDD, debugging, refactoring, DB migrations, API contracts, observability, profiling, browser QA, code review, release discipline), and security/assurance (prompt-injection defense, postmortems, verification gates, CoALA memory). See [docs/IMPORTED_SKILLS.md](docs/IMPORTED_SKILLS.md) for pinned external provenance.
 
 ---
 

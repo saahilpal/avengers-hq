@@ -13,6 +13,19 @@
     {"id": "S11", "prompt": "Run live Playwright browser QA for console errors and ARIA snapshots", "expected_skills": ["browser-qa-verify"]},
     {"id": "S12", "prompt": "Perform senior diff review for edge cases, blast radius, and rollback safety", "expected_skills": ["code-review-checklist"]},
     {"id": "S13", "prompt": "Prepare clean release notes, CI parity checks, and post-merge verification", "expected_skills": ["release-ship-discipline"]},
-    {"id": "S14", "prompt": "Cut token spend with Jarvis-Lite local offload and 1-line startup indexes", "expected_skills": ["token-cost-optimizer"]}
+    {"id": "S14", "prompt": "Cut token spend with Jarvis-Lite local offload and 1-line startup indexes", "expected_skills": ["token-cost-optimizer"]},
+    {"id": "S15", "prompt": "Explore 3 divergent architecture options and challenge assumptions before coding", "expected_skills": ["creative-brainstorming"]},
+    {"id": "S16", "prompt": "Strip a bloated workflow down to base physical constraints without cargo-culting", "expected_skills": ["first-principles-thinking"]},
+    {"id": "S17", "prompt": "Score reversible two-way doors vs one-way doors against weighted criteria", "expected_skills": ["decision-matrix-tradeoffs"]},
+    {"id": "S18", "prompt": "Resolve Hero deadlocks, disagree threads, and unanswered blockers in 2 rounds", "expected_skills": ["conflict-escalation-triage"]},
+    {"id": "S19", "prompt": "Extract true user intent, constraints, and runnable done-checks from messy prompts", "expected_skills": ["stakeholder-discovery"]},
+    {"id": "S20", "prompt": "Rank security and schedule risks by blast radius and likelihood before execution", "expected_skills": ["risk-threat-prioritization"]},
+    {"id": "S21", "prompt": "Run independent DAG nodes in parallel Git worktrees with disjoint owned_files", "expected_skills": ["subagent-parallel-swarm"]},
+    {"id": "S22", "prompt": "Prevent context rot using isolated Context Capsules and compaction snapshots", "expected_skills": ["context-capsule-engineering"]},
+    {"id": "S23", "prompt": "Refactor messy legacy modules safely with characterization tests and strangler slices", "expected_skills": ["refactoring-legacy-code"]},
+    {"id": "S24", "prompt": "Execute zero-downtime expand-and-contract database schema migrations", "expected_skills": ["database-migrations-safe"]},
+    {"id": "S25", "prompt": "Enforce control/data separation, strip hidden Unicode, and isolate web readers", "expected_skills": ["prompt-injection-defense"]},
+    {"id": "S26", "prompt": "Write blameless postmortems with 5-whys root cause and episodic memory", "expected_skills": ["postmortem-retrospective"]},
+    {"id": "S27", "prompt": "Run the exact check fresh after the final edit and cite raw output before claiming pass", "expected_skills": ["verification-before-claim"]}
   ]
 }
