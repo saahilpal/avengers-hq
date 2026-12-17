@@ -370,6 +370,7 @@ EOF
   if command -v python3 >/dev/null 2>&1; then
     python3 "$HQ_ROOT/scripts/hq-cli.py" "$REPO_ROOT" "$HQ_ROOT" export-claude-agents >/dev/null
     ensure_exclude ".claude/agents/"
+    ensure_exclude ".claude/commands/"
   fi
 
   ensure_exclude ".hq/"
@@ -483,6 +484,12 @@ cmd_detach() {
     rmdir "$REPO_ROOT/.claude/agents" 2>/dev/null || true
     echo "Removed HQ Hero roster in .claude/agents/."
   fi
+  if [ -d "$REPO_ROOT/.claude/commands" ]; then
+    for cfile in intake plan review qa ship cost; do
+      rm -f "$REPO_ROOT/.claude/commands/${cfile}.md"
+    done
+    rmdir "$REPO_ROOT/.claude/commands" 2>/dev/null || true
+  fi
   detach_adapter "AGENTS.md"
   detach_adapter "CLAUDE.md"
   detach_adapter "GEMINI.md"
@@ -531,7 +538,7 @@ case "$CMD" in
     shift
     python3 "$HQ_ROOT/scripts/hq-cli.py" "${REPO_ROOT:-$HQ_ROOT}" "$HQ_ROOT" wire "$@"
     ;;
-  board|inbox|spawn|gate|memory|merge|reap|skill|audit|de-slop|evolve|run|freeze-tests|meeting|mcp|crawl|verify-claims)
+  board|inbox|spawn|gate|memory|merge|reap|skill|audit|de-slop|evolve|run|freeze-tests|meeting|mcp|crawl|verify-claims|cost|reserve)
     require_git_repo
     sub="$1"
     shift

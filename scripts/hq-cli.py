@@ -11,7 +11,7 @@ HQ_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from avengers_core.board_cas import board_op, inbox_op
-from avengers_core.contracts import HERO_REGISTRY, resolve_state_dir
+from avengers_core.contracts import HERO_REGISTRY, ToolResult, resolve_state_dir
 from avengers_core.deslop import run_deslop
 from avengers_core.evolve import run_evolve
 from avengers_core.llm_wire import wire_provider
@@ -129,7 +129,76 @@ def cmd_export_claude_agents(repo_root: str, hq_root: str) -> int:
             f.write(content)
         count += 1
     print(f"Exported {count} living Heroes to {out_dir}")
+    cmd_dir = os.path.join(repo_root, ".claude/commands")
+    os.makedirs(cmd_dir, exist_ok=True)
+    slash_cmds = {
+        "intake": 'Run Nick Fury intake & sizing on the user\'s request (`avengers run "$ARGUMENTS"`).',
+        "plan": "Run Captain America + Iron Man spec & architecture kickoff (`avengers meeting` + `avengers board add`).",
+        "review": "Run Daredevil & Hawkeye fresh-context independent review (`avengers verify` + `avengers audit` + `avengers de-slop`).",
+        "qa": "Run Shuri & Scarlet Witch live browser QA (`browser-qa-verify` + `ui-craft-a11y` checks).",
+        "ship": "Run Thor & Black Panther release discipline (`release-ship-discipline`, clean git status, tests, merge).",
+        "cost": "Inspect Jarvis-Lite local offload savings, token usage, and mission telemetry (`avengers cost`).",
+    }
+    for cname, cdesc in slash_cmds.items():
+        with open(os.path.join(cmd_dir, f"{cname}.md"), "w", encoding="utf-8") as cf:
+            cf.write(f"# /{cname}\n\n{cdesc}\n")
     return 0
+
+
+def cmd_cost(repo_root: str) -> ToolResult:
+    tpath = os.path.expanduser("~/.config/avengers/jarvis-telemetry.jsonl")
+    calls, tok_saved, usd_saved = 0, 0, 0.0
+    if os.path.isfile(tpath):
+        with open(tpath, encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                try:
+                    rec = json.loads(line)
+                    calls += 1
+                    tok_saved += int(rec.get("eval_count", 0))
+                    usd_saved += float(rec.get("est_usd_saved", 0.0))
+                except (json.JSONDecodeError, ValueError):
+                    continue
+    state_dir = resolve_state_dir(repo_root)
+    sel_path = os.path.join(state_dir, "skill_selections.jsonl")
+    skill_Lookups = 0
+    if os.path.isfile(sel_path):
+        with open(sel_path, encoding="utf-8", errors="ignore") as sf:
+            skill_Lookups = sum(1 for ln in sf if ln.strip())
+    return ToolResult(
+        ok=True,
+        data={
+            "jarvis_calls": calls,
+            "local_tokens_generated": tok_saved,
+            "est_usd_saved": round(usd_saved, 6),
+            "on_demand_skill_searches": skill_Lookups,
+        },
+    )
+
+
+def cmd_reserve(repo_root: str, domain: str) -> ToolResult:
+    import re
+
+    slug = re.sub(r"[^a-z0-9_-]", "-", domain.lower()).strip("-")
+    if not slug:
+        return ToolResult(ok=False, error_code="INVALID_DOMAIN", data=domain)
+    state_dir = resolve_state_dir(repo_root)
+    sdir = os.path.join(state_dir, "specialists")
+    os.makedirs(sdir, exist_ok=True)
+    spath = os.path.join(sdir, f"{slug}.md")
+    txt = (
+        f"# {slug} (Avengers-Reserve Specialist)\n\n"
+        f"**Status:** `active` | **Memory:** `.hq/memory/{slug}.md`\n\n"
+        f"## When to Use\nDomain-specific `{slug}` tasks requiring specialized rules or checks.\n\n"
+        f"## When Not to Use\nGeneral coding tasks handled by core Heroes (`thor`, `stark`, `shuri`).\n\n"
+        f"## Steps\n1. **Require a complete `AssignmentContract` from Fury.** *Why:* Prevents vague scope.\n"
+        f"2. **Verify domain claims against primary sources and mark gaps `unknown`.** *Why:* Prevents hallucination.\n\n"
+        f"## Common Mistakes\nSkipping `REVIEW_GATE` or staying active after the project ends.\n\n"
+        f"## How to Check\nHandoff logged in `.hq/log.md` and `avengers verify` exits `0`.\n\n"
+        f"## Example\n`avengers reserve {slug}` -> complete domain check -> set `off-duty`.\n"
+    )
+    with open(spath, "w", encoding="utf-8") as f:
+        f.write(txt)
+    return ToolResult(ok=True, data={"specialist": slug, "path": spath})
 
 
 def _print_res(res, exit_nonzero: bool = True) -> int:
@@ -320,6 +389,13 @@ def main() -> int:
                     with open(os.path.join(cache_dir, fn), encoding="utf-8") as rf:
                         recs.append(json.load(rf))
         return _print_res(doctor_strange_verify(claims, recs))
+    if cmd == "cost":
+        return _print_res(cmd_cost(repo_root))
+    if cmd == "reserve":
+        if not rest:
+            print("Usage: avengers reserve <domain>", file=sys.stderr)
+            return 1
+        return _print_res(cmd_reserve(repo_root, rest[0]))
     if cmd == "freeze-tests":
         return _print_res(freeze_tests(repo_root, rest))
     if cmd == "verify":

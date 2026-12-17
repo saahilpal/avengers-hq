@@ -50,8 +50,15 @@ REQUIRED_FILES = [
     ".agents/forge/skills/sql-database-craft/SKILL.md",
     ".agents/forge/skills/docker-ci-ops/SKILL.md",
     ".agents/forge/skills/systematic-debugging/SKILL.md",
+    ".agents/forge/skills/api-design-contracts/SKILL.md",
+    ".agents/forge/skills/observability-incident/SKILL.md",
+    ".agents/forge/skills/performance-profiling/SKILL.md",
+    ".agents/forge/skills/release-ship-discipline/SKILL.md",
     ".agents/design/skills/frontend-react-next/SKILL.md",
+    ".agents/design/skills/browser-qa-verify/SKILL.md",
+    ".agents/leadership/skills/token-cost-optimizer/SKILL.md",
     ".agents/assurance/skills/eval-regression-gates/SKILL.md",
+    ".agents/assurance/skills/code-review-checklist/SKILL.md",
 ]
 
 EXECUTABLE_SCRIPTS = [
@@ -180,6 +187,8 @@ def check_e2e_cli(errors: list[str]) -> None:
             ".claude/agents/stark.md",
             ".claude/agents/hulk.md",
             ".claude/agents/xavier.md",
+            ".claude/commands/intake.md",
+            ".claude/commands/review.md",
             ".agents/skills/avengers-orchestrator/SKILL.md",
             ".agents/skills/tdd-synap-build/SKILL.md",
             ".agents/skills/assurance-veto-gate/SKILL.md",

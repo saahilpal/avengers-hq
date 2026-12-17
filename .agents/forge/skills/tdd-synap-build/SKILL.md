@@ -1,6 +1,6 @@
 ---
 name: tdd-synap-build
-description: Build features in small isolated worktrees using red-green TDD, loop breakers, and clean verification before merge.
+description: Build features, helper functions, bugfixes, CLI endpoints, and unit tests in isolated worktrees using red-green TDD and loop breakers.
 ---
 
 # tdd-synap-build

@@ -6,6 +6,13 @@
     {"id": "S04", "prompt": "Build an idiomatic Go and Rust service with error handling and go test / cargo test", "expected_skills": ["go-rust-craft"]},
     {"id": "S05", "prompt": "Write strict TypeScript and Node.js API endpoint with schema validation and npm test", "expected_skills": ["typescript-node-craft"]},
     {"id": "S06", "prompt": "Debug a flaky race condition with a minimal repro and root cause hypothesis", "expected_skills": ["systematic-debugging"]},
-    {"id": "S07", "prompt": "Compare tuning and held-out eval suites with SHA-256 tamper locks and cost tracking", "expected_skills": ["eval-regression-gates"]}
+    {"id": "S07", "prompt": "Compare tuning and held-out eval suites with SHA-256 tamper locks and cost tracking", "expected_skills": ["eval-regression-gates"]},
+    {"id": "S08", "prompt": "Design versioned REST API endpoints with idempotency keys and cursor pagination", "expected_skills": ["api-design-contracts"]},
+    {"id": "S09", "prompt": "Add structured JSON logs, OpenTelemetry traces, and incident postmortem runbooks", "expected_skills": ["observability-incident"]},
+    {"id": "S10", "prompt": "Profile CPU and latency bottlenecks with before/after benchmarks", "expected_skills": ["performance-profiling"]},
+    {"id": "S11", "prompt": "Run live Playwright browser QA for console errors and ARIA snapshots", "expected_skills": ["browser-qa-verify"]},
+    {"id": "S12", "prompt": "Perform senior diff review for edge cases, blast radius, and rollback safety", "expected_skills": ["code-review-checklist"]},
+    {"id": "S13", "prompt": "Prepare clean release notes, CI parity checks, and post-merge verification", "expected_skills": ["release-ship-discipline"]},
+    {"id": "S14", "prompt": "Cut token spend with Jarvis-Lite local offload and 1-line startup indexes", "expected_skills": ["token-cost-optimizer"]}
   ]
 }

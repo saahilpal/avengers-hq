@@ -92,9 +92,13 @@ flowchart TD
 | `avengers crawl <url> [hero]` | Optional `crawl4ai==0.9.6` plugin with SSRF block, cache, and quarantine |
 | `avengers memory {add\|correct\|prune\|list} <hero>` | CoALA SQLite 3-layer memory with score decay & AST staleness pruning |
 | `avengers intern "<prompt>"` | Offload bounded `low`-tier tasks to local `Jarvis-Lite` (Ollama) |
+| `avengers cost` / `reserve <domain>` | Inspect local token/USD savings or spawn an on-demand senior specialist |
 | `avengers wire <provider\|auto>` | Configure local/cloud LLM backend (`ollama`, `openai`, `anthropic`, `gemini`) |
 | `avengers audit` / `verify` / `de-slop` / `evolve` | MCP03/secret audit, test ratchet, anti-slop scan, locked self-improvement |
 | `avengers doctor` / `status` / `boot` / `map` | Health checks, runtime status, `SessionStart`, `synap` AST map |
+
+### Slash Commands & 24 Senior Skills
+`avengers assemble` exports `.claude/commands/` (`/intake`, `/plan`, `/review`, `/qa`, `/ship`, `/cost`) and links **24** single-standard `SKILL.md` skills (orchestration, TDD, debugging, API contracts, observability, profiling, browser QA, code review, release discipline, token optimization, security, CoALA memory, and language crafts).
 
 ---
 
