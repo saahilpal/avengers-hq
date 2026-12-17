@@ -216,7 +216,7 @@ def run_cascade(
         tcfg = tiers.get(tier, {})
         cli = resolve_available_cli(
             cli_override if cli_override != "auto" else tcfg.get("cli", "auto")
-        )
+        ) or (str(tcfg.get("cli", "agy")) if runner_override else None)
         if not cli:
             continue
         effort = str(tcfg.get("effort", "medium"))
@@ -270,6 +270,10 @@ def run_cross_model_review(
         "codex"
         if builder_cli != "codex" and shutil.which("codex")
         else resolve_available_cli("auto")
+    ) or (
+        "codex"
+        if runner_override and builder_cli != "codex"
+        else ("agy" if runner_override else None)
     )
     if not alt_cli:
         return {

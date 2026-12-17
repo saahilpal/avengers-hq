@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import uuid
@@ -95,14 +96,36 @@ def _build_context_packet(
     }
 
 
+def select_skills(goal: str, limit: int = 3) -> list[str]:
+    """Select at most 3 focused SKILL.md playbooks matching the goal."""
+    sroot = Path(__file__).resolve().parent.parent / "skills"
+    if not sroot.is_dir():
+        return []
+    gtoks = set(re.findall(r"[a-z0-9]{2,}", goal.lower()))
+    scored: list[tuple[int, str, str]] = []
+    for sp in sorted(sroot.glob("*/SKILL.md")):
+        txt = sp.read_text(encoding="utf-8", errors="ignore")
+        stoks = set(
+            re.findall(r"[a-z0-9]{2,}", (sp.parent.name + " " + txt[:300]).lower())
+        )
+        scored.append((len(gtoks & stoks), sp.parent.name, txt.strip()))
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    return [f"### Skill: {name}\n{body}" for _, name, body in scored[:limit]]
+
+
 def _render_user_turn(
-    packet: dict[str, Any], lessons: list[dict[str, Any]], rejected: list[str]
+    packet: dict[str, Any],
+    lessons: list[dict[str, Any]],
+    rejected: list[str],
+    skills: list[str] | None = None,
 ) -> str:
-    """Inject all dynamic context (slice, lessons, rejected approaches) into user turn only."""
+    """Inject all dynamic context (slice, lessons, skills, rejected approaches) into user turn only."""
     parts = [
         STATIC_SYSTEM_PREFIX,
         f"## Context Packet\n```json\n{json.dumps(packet, indent=2)}\n```",
     ]
+    if skills:
+        parts.append("## Playbooks\n" + "\n\n".join(skills[:3]))
     if lessons:
         les_txt = "\n".join(f"- [{r['id']}] {r['text']}" for r in lessons)
         parts.append(f"## Relevant Lessons\n{les_txt}")
@@ -137,6 +160,7 @@ def orchestrate_run(
 
     file_slice = build_context_slice(wt_dir, goal)
     lessons = search_lessons(repo_root, goal, limit=3)
+    skills = select_skills(goal, limit=3)
     verify_cmd = " ".join(_detect_verify_cmd(wt_dir))
     routes = load_routes(repo_root)
     max_retries = int(routes.get("defaults", {}).get("max_ci_retries", 2))
@@ -147,7 +171,7 @@ def orchestrate_run(
         pkt = _build_context_packet(
             run_id, subtask_id, goal, mode, file_slice, protected_tests, verify_cmd
         )
-        return _render_user_turn(pkt, lessons, rejected)
+        return _render_user_turn(pkt, lessons, rejected, skills=skills)
 
     attempts = run_cascade(
         repo_root,
