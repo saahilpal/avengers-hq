@@ -71,16 +71,18 @@ def _strip_html(html: str) -> str:
     return re.sub(r"\s+", " ", txt).strip()
 
 
-def _crawl_with_crawl4ai_venv(url: str, timeout_s: int = 20) -> str | None:
+def _crawl_with_crawl4ai_venv(url: str, timeout_s: int = 30) -> str | None:
     if not os.path.isfile(CRAWL4AI_VENV_PY):
         return None
     code = (
-        "import asyncio, sys\n"
-        "from crawl4ai import AsyncWebCrawler\n"
+        "import asyncio, json, sys\n"
+        "from crawl4ai import AsyncWebCrawler, BrowserConfig, CrawlerRunConfig\n"
         "async def run(u):\n"
-        "    async with AsyncWebCrawler() as c:\n"
-        "        r = await c.arun(url=u)\n"
-        "        print((r.markdown or '')[:24000])\n"
+        "    bcfg = BrowserConfig(headless=True, verbose=False)\n"
+        "    rcfg = CrawlerRunConfig(verbose=False)\n"
+        "    async with AsyncWebCrawler(config=bcfg) as c:\n"
+        "        r = await c.arun(url=u, config=rcfg)\n"
+        "        print('__C4_JSON__' + json.dumps({'md': (r.markdown or '')[:24000]}))\n"
         "asyncio.run(run(sys.argv[1]))\n"
     )
     try:
@@ -91,9 +93,13 @@ def _crawl_with_crawl4ai_venv(url: str, timeout_s: int = 20) -> str | None:
             capture_output=True,
             timeout=timeout_s,
         )
-        if r.returncode == 0 and r.stdout.strip():
-            return r.stdout.strip()
-    except (subprocess.TimeoutExpired, OSError):
+        if r.returncode == 0:
+            for line in reversed(r.stdout.splitlines()):
+                if line.startswith("__C4_JSON__"):
+                    md = json.loads(line[len("__C4_JSON__") :]).get("md", "").strip()
+                    if md:
+                        return md
+    except (subprocess.TimeoutExpired, OSError, json.JSONDecodeError):
         return None
     return None
 

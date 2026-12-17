@@ -202,9 +202,15 @@ def check_frozen_and_ratchet(repo_root: str) -> ToolResult:
     for line in safe_git_cmd(repo_root, "status", "--porcelain").stdout.splitlines():
         if len(line) > 3:
             changed_files.add(line[3:].strip().strip('"').split(" -> ")[-1].strip('"'))
-    for line in safe_git_cmd(
-        repo_root, "diff", "--name-only", "HEAD~1..HEAD"
-    ).stdout.splitlines():
+    if safe_git_cmd(repo_root, "rev-parse", "--verify", "HEAD~1").returncode == 0:
+        diff_lines = safe_git_cmd(
+            repo_root, "diff", "--name-only", "HEAD~1..HEAD"
+        ).stdout.splitlines()
+    else:
+        diff_lines = safe_git_cmd(
+            repo_root, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"
+        ).stdout.splitlines()
+    for line in diff_lines:
         if line.strip():
             changed_files.add(line.strip())
 
@@ -335,11 +341,11 @@ def cmd_verify(repo_root: str, hq_root: str) -> ToolResult:
                     capture_output=True,
                     timeout=120,
                 )
-            except subprocess.TimeoutExpired:
+            except (OSError, subprocess.TimeoutExpired) as exc:
                 return ToolResult(
                     ok=False,
-                    error_code="VERIFY_TIMEOUT",
-                    data=f"{' '.join(cmd)} timed out",
+                    error_code="RUNNER_ERROR",
+                    data=f"{' '.join(cmd)} error: {exc}",
                 )
             out, trunc = truncate_head_tail(r.stdout + r.stderr)
             outputs.append(

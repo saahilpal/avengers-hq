@@ -10,6 +10,7 @@ import shutil
 import signal
 import subprocess
 import time
+from collections import deque
 
 from .contracts import ToolResult, resolve_state_dir, validate_assignment
 from .quarantine import safe_git_cmd
@@ -122,12 +123,22 @@ def spawn_worker(
     wt_dir = os.path.join(repo_root, ".worktrees", task_id)
     branch = f"swarm/{task_id}"
     if not os.path.exists(wt_dir):
-        r = safe_git_cmd(repo_root, "worktree", "add", "-b", branch, wt_dir)
+        if safe_git_cmd(repo_root, "rev-parse", "--verify", branch).returncode == 0:
+            r = safe_git_cmd(repo_root, "worktree", "add", wt_dir, branch)
+        else:
+            r = safe_git_cmd(repo_root, "worktree", "add", "-b", branch, wt_dir)
         if r.returncode != 0:
             return ToolResult(
                 ok=False, error_code="WORKTREE_FAILED", data=r.stderr.strip()
             )
     _copy_worktreeinclude(repo_root, wt_dir)
+
+    try:
+        cmd_parts = shlex.split(cmd_str)
+    except ValueError as exc:
+        return ToolResult(ok=False, error_code="SPAWN_FAILED", data=str(exc))
+    if not cmd_parts:
+        return ToolResult(ok=False, error_code="SPAWN_FAILED", data="Empty command")
 
     with open(_leases_lock_path(repo_root), "w", encoding="utf-8") as lf:
         fcntl.flock(lf, fcntl.LOCK_EX)
@@ -139,16 +150,19 @@ def spawn_worker(
         env = os.environ.copy()
         env["PORT"] = str(port)
 
-        proc = subprocess.Popen(
-            shlex.split(cmd_str),
-            cwd=wt_dir,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            start_new_session=True,
-        )
+        try:
+            proc = subprocess.Popen(
+                cmd_parts,
+                cwd=wt_dir,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=False,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            return ToolResult(ok=False, error_code="SPAWN_FAILED", data=str(exc))
         leases["workers"][task_id] = {
             "pid": proc.pid,
             "branch": branch,
@@ -162,53 +176,65 @@ def spawn_worker(
     last_calls: list[tuple[str, str]] = []
     last_errors: list[str] = []
     t0 = time.time()
-    lines_out = []
+    lines_out: deque[str] = deque(maxlen=200)
     killed_reason = None
+    buf = b""
+    fd = proc.stdout.fileno() if proc.stdout else None
 
     while True:
         if time.time() - t0 > timeout_s:
             killed_reason = "WALL_TIMEOUT"
             _kill_pg(proc)
             break
-        if proc.stdout:
-            ready, _, _ = select.select([proc.stdout], [], [], 0.2)
+        if fd is not None:
+            ready, _, _ = select.select([fd], [], [], 0.2)
             if not ready:
                 if proc.poll() is not None:
                     break
                 continue
-            line = proc.stdout.readline()
+            chunk = os.read(fd, 4096)
         else:
-            line = ""
-        if not line:
+            chunk = b""
+        if not chunk:
+            if buf:
+                lines_out.append(buf.decode("utf-8", errors="replace").rstrip())
+                buf = b""
             if proc.poll() is not None:
                 break
             continue
-        lines_out.append(line.rstrip())
-        try:
-            evt = json.loads(line)
-            if isinstance(evt, dict):
-                if "tool" in evt:
-                    sig = (
-                        str(evt.get("tool")),
-                        json.dumps(evt.get("args", {}), sort_keys=True),
-                    )
-                    last_calls.append(sig)
-                    if len(last_calls) >= 4 and len(set(last_calls[-4:])) == 1:
-                        killed_reason = "LOOP_BREAKER_IDENTICAL_CALLS"
-                        _kill_pg(proc)
-                        break
-                if evt.get("error"):
-                    last_errors.append(str(evt["error"]))
-                    if len(last_errors) >= 3 and len(set(last_errors[-3:])) == 1:
-                        killed_reason = "LOOP_BREAKER_IDENTICAL_ERRORS"
-                        _kill_pg(proc)
-                        break
-        except json.JSONDecodeError:
-            pass
+        buf += chunk
+        while b"\n" in buf:
+            raw_line, buf = buf.split(b"\n", 1)
+            line = raw_line.decode("utf-8", errors="replace").rstrip()
+            lines_out.append(line)
+            try:
+                evt = json.loads(line)
+                if isinstance(evt, dict):
+                    if "tool" in evt:
+                        sig = (
+                            str(evt.get("tool")),
+                            json.dumps(evt.get("args", {}), sort_keys=True),
+                        )
+                        last_calls.append(sig)
+                        if len(last_calls) >= 4 and len(set(last_calls[-4:])) == 1:
+                            killed_reason = "LOOP_BREAKER_IDENTICAL_CALLS"
+                            _kill_pg(proc)
+                            break
+                    if evt.get("error"):
+                        last_errors.append(str(evt["error"]))
+                        if len(last_errors) >= 3 and len(set(last_errors[-3:])) == 1:
+                            killed_reason = "LOOP_BREAKER_IDENTICAL_ERRORS"
+                            _kill_pg(proc)
+                            break
+            except json.JSONDecodeError:
+                pass
+        if killed_reason:
+            break
 
     rc = proc.wait()
     if proc.stdout:
         proc.stdout.close()
+    out_list = list(lines_out)[-10:]
     with open(_leases_lock_path(repo_root), "w", encoding="utf-8") as lf:
         fcntl.flock(lf, fcntl.LOCK_EX)
         leases = _load_leases(repo_root)
@@ -222,7 +248,7 @@ def spawn_worker(
             ok=False,
             error_code=killed_reason,
             retryable=True,
-            data={"task_id": task_id, "port": port, "output": lines_out[-10:]},
+            data={"task_id": task_id, "port": port, "output": out_list},
         )
     return ToolResult(
         ok=rc == 0,
@@ -231,7 +257,7 @@ def spawn_worker(
             "task_id": task_id,
             "branch": branch,
             "port": port,
-            "output": lines_out[-10:],
+            "output": out_list,
         },
     )
 
@@ -271,27 +297,31 @@ def merge_worker(
                 data=receipt,
             )
 
-    ahead = safe_git_cmd(
-        repo_root, "rev-list", "--count", f"HEAD..{branch}"
-    ).stdout.strip()
-    if ahead == "0":
-        return ToolResult(ok=True, data={"status": "NO_OP", "branch": branch})
+    merge_lock = os.path.join(resolve_state_dir(repo_root), ".merge.lock")
+    os.makedirs(os.path.dirname(merge_lock), exist_ok=True)
+    with open(merge_lock, "w", encoding="utf-8") as mlf:
+        fcntl.flock(mlf, fcntl.LOCK_EX)
+        ahead = safe_git_cmd(
+            repo_root, "rev-list", "--count", f"HEAD..{branch}"
+        ).stdout.strip()
+        if ahead == "0":
+            return ToolResult(ok=True, data={"status": "NO_OP", "branch": branch})
 
-    r = safe_git_cmd(repo_root, "merge", "--no-commit", "--no-ff", branch)
-    if r.returncode != 0:
-        safe_git_cmd(repo_root, "merge", "--abort")
+        r = safe_git_cmd(repo_root, "merge", "--no-commit", "--no-ff", branch)
+        if r.returncode != 0:
+            safe_git_cmd(repo_root, "merge", "--abort")
+            return ToolResult(
+                ok=False,
+                error_code="MERGE_CONFLICT",
+                retryable=False,
+                data=r.stdout + r.stderr,
+            )
+        c = safe_git_cmd(repo_root, "commit", "-m", f"Merge {branch}")
         return ToolResult(
-            ok=False,
-            error_code="MERGE_CONFLICT",
-            retryable=False,
-            data=r.stdout + r.stderr,
+            ok=c.returncode == 0,
+            error_code=None if c.returncode == 0 else "COMMIT_FAILED",
+            data=c.stdout.strip() or c.stderr.strip(),
         )
-    c = safe_git_cmd(repo_root, "commit", "-m", f"Merge {branch}")
-    return ToolResult(
-        ok=c.returncode == 0,
-        error_code=None if c.returncode == 0 else "COMMIT_FAILED",
-        data=c.stdout.strip() or c.stderr.strip(),
-    )
 
 
 def reap_workers(repo_root: str) -> ToolResult:

@@ -35,9 +35,12 @@ def run_independent_review(
         )
 
     work_dir = target_dir or repo_root
-    commit_sha = safe_git_cmd(work_dir, "rev-parse", "HEAD").stdout.strip()
+    rev_h = safe_git_cmd(work_dir, "rev-parse", "HEAD")
+    commit_sha = rev_h.stdout.strip() if rev_h.returncode == 0 else ""
     blocking: list[str] = []
     proof: list[str] = []
+    if not commit_sha:
+        blocking.append("Unable to resolve HEAD commit SHA")
 
     dirty = safe_git_cmd(work_dir, "status", "--porcelain").stdout.strip()
     if dirty:
@@ -62,20 +65,24 @@ def run_independent_review(
 
     if checker_cmd:
         try:
-            chk = subprocess.run(
-                shlex.split(checker_cmd),
-                cwd=work_dir,
-                check=False,
-                text=True,
-                capture_output=True,
-                timeout=120,
-            )
-            if chk.returncode != 0:
-                blocking.append(
-                    f"checker_cmd failed (rc={chk.returncode}): {(chk.stdout + chk.stderr)[:300]}"
-                )
+            parts = shlex.split(checker_cmd)
+            if not parts:
+                blocking.append("checker_cmd is empty")
             else:
-                proof.append("checker_cmd rc=0")
+                chk = subprocess.run(
+                    parts,
+                    cwd=work_dir,
+                    check=False,
+                    text=True,
+                    capture_output=True,
+                    timeout=120,
+                )
+                if chk.returncode != 0:
+                    blocking.append(
+                        f"checker_cmd failed (rc={chk.returncode}): {(chk.stdout + chk.stderr)[:300]}"
+                    )
+                else:
+                    proof.append("checker_cmd rc=0")
         except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
             blocking.append(f"checker_cmd error: {exc}")
     else:

@@ -16,7 +16,7 @@ try:
 except Exception:
  print("fury")' 2>/dev/null || echo "fury")"
 fi
-RAW_HERO="${RAW_HERO:-fury}"
+RAW_HERO="${RAW_HERO:-cap}"
 
 if [[ ! "$RAW_HERO" =~ ^[a-z0-9_-]+$ ]]; then
   echo "Error: invalid hero identifier '$RAW_HERO'." >&2

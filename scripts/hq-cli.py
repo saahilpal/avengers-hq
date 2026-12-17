@@ -154,9 +154,9 @@ def cmd_cost(repo_root: str) -> ToolResult:
                 try:
                     rec = json.loads(line)
                     calls += 1
-                    tok_saved += int(rec.get("eval_count", 0))
-                    usd_saved += float(rec.get("est_usd_saved", 0.0))
-                except (json.JSONDecodeError, ValueError):
+                    tok_saved += int(rec.get("eval_count") or 0)
+                    usd_saved += float(rec.get("est_usd_saved") or 0.0)
+                except (json.JSONDecodeError, ValueError, TypeError):
                     continue
     state_dir = resolve_state_dir(repo_root)
     sel_path = os.path.join(state_dir, "skill_selections.jsonl")
@@ -362,11 +362,11 @@ def main() -> int:
                 i += 1
         return _print_res(mcp_op(repo_root, sub, clean, hero=hero))
     if cmd == "crawl":
-        if not rest:
-            print("Usage: avengers crawl <url> [hero] [--no-cache]", file=sys.stderr)
-            return 1
         use_cache = "--no-cache" not in rest
         args = [a for a in rest if a != "--no-cache"]
+        if not args:
+            print("Usage: avengers crawl <url> [hero] [--no-cache]", file=sys.stderr)
+            return 1
         return _print_res(
             crawl_and_cite(
                 repo_root,

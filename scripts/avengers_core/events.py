@@ -3,6 +3,7 @@
 import fcntl
 import json
 import os
+import re
 import time
 from typing import Any
 
@@ -44,6 +45,8 @@ REQUIRED_STAGES_BY_SIZE = {
 
 
 def mission_dir(repo_root: str, mission_id: str) -> str:
+    if not mission_id or not re.match(r"^[A-Za-z0-9._-]+$", mission_id):
+        raise ValueError(f"Invalid mission_id: {mission_id!r}")
     state_dir = resolve_state_dir(repo_root)
     d = os.path.join(state_dir, "missions", mission_id)
     os.makedirs(d, exist_ok=True)
@@ -96,7 +99,10 @@ def load_events(repo_root: str, mission_id: str) -> list[dict[str, Any]]:
         for line in f:
             line = line.strip()
             if line:
-                out.append(json.loads(line))
+                try:
+                    out.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
     return out
 
 

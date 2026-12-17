@@ -3,12 +3,15 @@
 import ast
 import hashlib
 import os
+import re
 import sqlite3
-import subprocess
 from contextlib import closing
 from datetime import UTC, datetime
 
 from .contracts import ToolResult, resolve_state_dir
+from .quarantine import safe_git_cmd, safe_rel_path
+
+VALID_LAYERS = {"Semantic", "Episodic", "Procedural"}
 
 
 def _db_path(repo_root: str) -> str:
@@ -18,7 +21,9 @@ def _db_path(repo_root: str) -> str:
 
 
 def _connect(repo_root: str) -> sqlite3.Connection:
-    conn = sqlite3.connect(_db_path(repo_root))
+    conn = sqlite3.connect(_db_path(repo_root), timeout=10.0)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=5000")
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS memories (
@@ -48,23 +53,7 @@ def _connect(repo_root: str) -> sqlite3.Connection:
 
 
 def _head_commit(repo_root: str) -> str:
-    return subprocess.run(
-        [
-            "git",
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-C",
-            repo_root,
-            "rev-parse",
-            "--short",
-            "HEAD",
-        ],
-        check=False,
-        text=True,
-        capture_output=True,
-    ).stdout.strip()
+    return safe_git_cmd(repo_root, "rev-parse", "--short", "HEAD").stdout.strip()
 
 
 def _ast_hash(path: str) -> str:
@@ -80,6 +69,8 @@ def _ast_hash(path: str) -> str:
 
 
 def compile_markdown(repo_root: str, hero: str) -> str:
+    if not re.match(r"^[A-Za-z0-9_-]+$", hero):
+        raise ValueError(f"Invalid hero: {hero!r}")
     state_dir = resolve_state_dir(repo_root)
     mem_dir = (
         os.path.join(repo_root, ".hq/memory")
@@ -88,18 +79,18 @@ def compile_markdown(repo_root: str, hero: str) -> str:
     )
     os.makedirs(mem_dir, exist_ok=True)
     mem_file = os.path.join(mem_dir, f"{hero}.md")
-    with closing(_connect(repo_root)) as conn:
-        rows = conn.execute(
-            "SELECT layer, content, score, valid_from, promote_to_hook FROM memories WHERE hero=? AND status='active' ORDER BY score DESC, id DESC LIMIT 120",
-            (hero,),
-        ).fetchall()
-
     sections = {"Semantic": [], "Episodic": [], "Procedural": []}
-    for layer, content, score, valid_from, promote in rows:
-        tag = " [PROMOTE_TO_HOOK]" if promote else ""
-        sections.setdefault(layer, []).append(
-            f"- [{valid_from} | score: {score:.1f}]{tag} {content}"
-        )
+    with closing(_connect(repo_root)) as conn:
+        for lyr, cap in (("Semantic", 40), ("Episodic", 40), ("Procedural", 60)):
+            rows = conn.execute(
+                "SELECT content, score, valid_from, promote_to_hook FROM memories WHERE hero=? AND layer=? AND status='active' ORDER BY score DESC, id DESC LIMIT ?",
+                (hero, lyr, cap),
+            ).fetchall()
+            for content, score, valid_from, promote in rows:
+                tag = " [PROMOTE_TO_HOOK]" if promote else ""
+                sections[lyr].append(
+                    f"- [{valid_from} | score: {score:.1f}]{tag} {content}"
+                )
 
     out = [
         f"# {hero} — Repo-Scoped 3-Layer Memory (Max 200 Lines)",
@@ -128,11 +119,26 @@ def memory_op(
     target_file: str = "",
     supersedes_id: int | None = None,
 ) -> ToolResult:
+    if not hero or not re.match(r"^[A-Za-z0-9_-]+$", hero):
+        return ToolResult(ok=False, error_code="INVALID_HERO", data=hero)
+    if layer not in VALID_LAYERS:
+        return ToolResult(ok=False, error_code="INVALID_LAYER", data=layer)
     now = datetime.now(UTC).strftime("%Y-%m-%d")
     commit = _head_commit(repo_root)
-    ahash = _ast_hash(os.path.join(repo_root, target_file)) if target_file else ""
+    ahash = ""
+    if target_file:
+        try:
+            ahash = _ast_hash(safe_rel_path(repo_root, target_file))
+        except ValueError as exc:
+            return ToolResult(ok=False, error_code="INVALID_TARGET_FILE", data=str(exc))
 
     if sub == "add":
+        if not content.strip():
+            return ToolResult(
+                ok=False,
+                error_code="EMPTY_CONTENT",
+                data="Memory content cannot be empty",
+            )
         with closing(_connect(repo_root)) as conn:
             if supersedes_id is not None:
                 conn.execute(
@@ -160,9 +166,10 @@ def memory_op(
                 new_score = max(0.0, round(score - 0.2, 2))
                 new_corr = corr + 1
                 promote = 1 if new_corr >= 2 else 0
+                new_status = "stale" if new_score <= 0.0 else "active"
                 conn.execute(
-                    "UPDATE memories SET score=?, corrections=?, promote_to_hook=? WHERE id=?",
-                    (new_score, new_corr, promote, mid),
+                    "UPDATE memories SET score=?, corrections=?, promote_to_hook=?, status=? WHERE id=?",
+                    (new_score, new_corr, promote, new_status, mid),
                 )
             else:
                 new_score, new_corr, promote = 0.6, 1, 0

@@ -88,10 +88,10 @@ EXPECTED_ROLES = [
 ]
 
 EXPECTED_AGENTS = [
-    ".agents/leadership/agents/fury.md",
+    ".agents/leadership/agents/cap.md",
     ".agents/research/agents/spiderman.md",
     ".agents/research/agents/strange.md",
-    ".agents/product/agents/cap.md",
+    ".agents/product/agents/fury.md",
     ".agents/design/agents/shuri.md",
     ".agents/design/agents/wanda.md",
     ".agents/forge/agents/stark.md",
@@ -266,7 +266,9 @@ def main() -> int:
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
                 txt = f.read()
-            if "<!-- AVENGERS-HQ:START -->" not in txt or "Nick Fury" not in txt:
+            if "<!-- AVENGERS-HQ:START -->" not in txt or (
+                "Captain America" not in txt and "Nick Fury" not in txt
+            ):
                 errors.append(
                     f"{rel}: missing AVENGERS-HQ marker or Nick Fury enforcement"
                 )

@@ -19,11 +19,17 @@ SECRET_PATTERNS = [
 
 # Single-word canonical Hero registry matching .agents/*/agents/<name>.md
 HERO_REGISTRY: dict[str, dict[str, str]] = {
-    "fury": {
-        "desc": "Nick Fury (Leadership): CEO, strategist, and sole human interface.",
+    "cap": {
+        "desc": "Captain America (Leadership): Avengers Team Leader, strategist, and sole human interface.",
         "tools": "Read, Grep, Glob, Bash",
         "model": "sonnet",
-        "path": ".agents/leadership/agents/fury.md",
+        "path": ".agents/leadership/agents/cap.md",
+    },
+    "fury": {
+        "desc": "Nick Fury (Product): Specs, threat intel, and frozen acceptance criteria lead.",
+        "tools": "Read, Grep, Glob",
+        "model": "sonnet",
+        "path": ".agents/product/agents/fury.md",
     },
     "stark": {
         "desc": "Iron Man (Forge): Chief Architect for system design, context pipelines, and Jarvis-Lite.",
@@ -72,12 +78,6 @@ HERO_REGISTRY: dict[str, dict[str, str]] = {
         "tools": "Read, Grep, Glob, WebSearch, WebFetch",
         "model": "sonnet",
         "path": ".agents/research/agents/strange.md",
-    },
-    "cap": {
-        "desc": "Captain America (Product): Product lead turning prompts into frozen specs.",
-        "tools": "Read, Grep, Glob",
-        "model": "sonnet",
-        "path": ".agents/product/agents/cap.md",
     },
     "shuri": {
         "desc": "Shuri (Design): UX architect mapping flows, edge states, and interaction clarity.",
@@ -194,9 +194,17 @@ def validate_assignment(data: dict[str, Any]) -> tuple[bool, list[str]]:
     else:
         timeout_s = limits.get("timeout_s")
         max_steps = limits.get("max_steps")
-        if not isinstance(timeout_s, int) or not (1 <= timeout_s <= 600):
+        if (
+            not isinstance(timeout_s, int)
+            or isinstance(timeout_s, bool)
+            or not (1 <= timeout_s <= 600)
+        ):
             errors.append("invalid_limits:timeout_s")
-        if not isinstance(max_steps, int) or max_steps < 1:
+        if (
+            not isinstance(max_steps, int)
+            or isinstance(max_steps, bool)
+            or max_steps < 1
+        ):
             errors.append("invalid_limits:max_steps")
 
     return len(errors) == 0, errors
@@ -221,6 +229,8 @@ def truncate_head_tail(
 ) -> tuple[str, bool]:
     if len(text) <= max_chars:
         return text, False
+    if max_chars < 248:
+        return text[:max_chars], True
     head_len = max(100, int(max_chars * head_ratio))
     tail_len = max(100, max_chars - head_len - 48)
     omitted = len(text) - head_len - tail_len
@@ -239,4 +249,13 @@ def redact_secrets(text: str) -> str:
 
 def resolve_state_dir(repo_root: str) -> str:
     hq_dir = os.path.join(repo_root, ".hq")
-    return hq_dir if os.path.isdir(hq_dir) else os.path.join(repo_root, ".team")
+    if os.path.isdir(hq_dir):
+        return hq_dir
+    # If inside a git worktree (.worktrees/<task_id>), resolve main repo's .hq/
+    norm = os.path.abspath(repo_root).replace("\\", "/")
+    if "/.worktrees/" in norm:
+        main_root = norm.split("/.worktrees/", 1)[0]
+        main_hq = os.path.join(main_root, ".hq")
+        if os.path.isdir(main_hq):
+            return main_hq
+    return os.path.join(repo_root, ".team")

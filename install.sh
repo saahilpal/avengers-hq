@@ -30,9 +30,10 @@ mkdir -p "$BIN_DIR"
 chmod +x "$HQ_ROOT/bin/avengers" "$HQ_ROOT/hooks/session-start.sh" "$HQ_ROOT/hooks/stop.sh" "$HQ_ROOT/scripts/weekly-refresh.sh" "$HQ_ROOT/scripts/install-weekly-cron.sh"
 
 ln -sfn "$HQ_ROOT/bin/avengers" "$BIN_DIR/avengers"
+ln -sfn "$HQ_ROOT/bin/avengers" "$BIN_DIR/cap"
 ln -sfn "$HQ_ROOT/bin/avengers" "$BIN_DIR/fury"
 
-echo "Avengers HQ installed to $BIN_DIR/{avengers,fury} (HQ: $HQ_ROOT)"
+echo "Avengers HQ installed to $BIN_DIR/{avengers,cap,fury} (HQ: $HQ_ROOT)"
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) echo "Add to your shell profile: export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;

@@ -206,7 +206,7 @@ def plan_mission_dag(
         nodes = [
             _make_node(
                 "n1",
-                "cap",
+                "fury",
                 f"Lock frozen spec for: {prompt}",
                 "Freeze acceptance criteria",
                 "Product spec",
@@ -345,7 +345,7 @@ def run_mission(
         if not ok_t:
             return ToolResult(ok=False, error_code="STAGE_SKIPPED", data=msg_t)
         participants = sorted(
-            {n["hero"] for n in dag["nodes"]} | {"cap", "daredevil", "wong"}
+            {n["hero"] for n in dag["nodes"]} | {"fury", "daredevil", "wong"}
         )
         run_meeting(
             repo_root,
@@ -353,7 +353,7 @@ def run_mission(
             "kickoff",
             dag["prompt"],
             participants,
-            chair="fury",
+            chair="cap",
             scribe="wong",
         )
         append_event(repo_root, mid, "KICKOFF_MEETING", "STAGE_COMPLETED")
@@ -399,9 +399,6 @@ def run_mission(
         )
         if not ok_t:
             return ToolResult(ok=False, error_code="STAGE_SKIPPED", data=msg_t)
-        base_head = (
-            safe_git_cmd(repo_root, "rev-parse", "HEAD").stdout.strip() or "HEAD"
-        )
 
         pending = [
             n
@@ -416,6 +413,9 @@ def run_mission(
         }
 
         while pending:
+            wave_base_head = (
+                safe_git_cmd(repo_root, "rev-parse", "HEAD").stdout.strip() or "HEAD"
+            )
             wave = [
                 n
                 for n in pending
@@ -428,7 +428,9 @@ def run_mission(
                     data=[n["id"] for n in pending],
                 )
 
-            def _exec_node(node: dict) -> tuple[dict, ToolResult | None, dict | None]:
+            def _exec_node(
+                node: dict, w_base: str = wave_base_head
+            ) -> tuple[dict, ToolResult | None, dict | None]:
                 cmd = (node_cmds or {}).get(node["id"], node.get("cmd", ""))
                 if cmd == "NO_OP":
                     return node, None, {"special": "NO_OP"}
@@ -476,7 +478,7 @@ def run_mission(
                     reviewer_hero="daredevil",
                     target_dir=wt_dir,
                     write_globs=assignment["owned_files"],
-                    base_ref=base_head,
+                    base_ref=w_base,
                 )
                 if not rev_n.ok:
                     return node, rev_n, None
@@ -485,6 +487,7 @@ def run_mission(
             with ThreadPoolExecutor(max_workers=min(3, len(wave))) as pool:
                 wave_results = list(pool.map(_exec_node, wave))
 
+            first_err = None
             for node, err_res, info in wave_results:
                 if info and info.get("special") == "NO_OP":
                     node["status"] = "NO_OP"
@@ -511,18 +514,26 @@ def run_mission(
                     )
                     deliver_pending_mail(repo_root)
                     _save_mission(state_dir, dag)
-                    return ToolResult(
-                        ok=False,
-                        error_code="SPEC_CONFLICT",
-                        data={"mission_id": mid, "node": node["id"]},
-                    )
+                    if first_err is None:
+                        first_err = ToolResult(
+                            ok=False,
+                            error_code="SPEC_CONFLICT",
+                            data={"mission_id": mid, "node": node["id"]},
+                        )
+                    continue
                 if err_res is not None:
                     node["status"] = "failed"
                     _save_mission(state_dir, dag)
-                    return err_res
+                    if first_err is None:
+                        first_err = err_res
+                    continue
                 mg = merge_worker(repo_root, info["task_id"], require_review=True)
                 if not mg.ok:
-                    return mg
+                    node["status"] = "failed"
+                    _save_mission(state_dir, dag)
+                    if first_err is None:
+                        first_err = mg
+                    continue
                 send_typed_message(
                     repo_root,
                     node["hero"],
@@ -539,6 +550,9 @@ def run_mission(
                     repo_root, mid, "EXECUTING", "NODE_COMPLETED", node_id=node["id"]
                 )
                 _save_mission(state_dir, dag)
+
+            if first_err is not None:
+                return first_err
 
             pending = [n for n in pending if n["id"] not in done_ids]
 

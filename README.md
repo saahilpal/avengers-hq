@@ -25,9 +25,11 @@ Avengers HQ turns AI coding assistants (Claude Code, Gemini CLI, Codex, Cursor, 
 git clone https://github.com/saahilpal/avengers-hq.git ~/avengers-hq
 cd ~/avengers-hq && ./install.sh
 
-# 2. Attach cleanly to any Git repo (hidden via .git/info/exclude)
+# 2. Attach ONCE to any Git repo (auto-wires LLM + cap takeover; hidden via .git/info/exclude)
 cd /path/to/your-project
 avengers assemble
+
+# Every future session boots Captain America (cap) automatically via SessionStart.
 
 # 3. Run an autonomous mission
 avengers run "Add multiply helper and unit test"
@@ -62,16 +64,16 @@ $ avengers run "Add multiply helper"
 
 ```mermaid
 flowchart TD
-  Boss["Human Boss"] --> Intake["1. Intake & Sizing (Nick Fury)"]
+  Boss["Human Boss"] --> Intake["1. Intake & Sizing (Captain America / cap)"]
   Intake -->|"tiny"| Work["4. Worktrees & Typed Maildir Inbox"]
-  Intake -->|"medium / large"| Kickoff["2. Kickoff Meeting (<=2 rounds)"]
+  Intake -->|"medium / large"| Kickoff["2. Kickoff Meeting (<=2 rounds, Wong scribes)"]
   Kickoff --> Research["3. Research (Crawl4AI + Doctor Strange)"]
   Research --> Work
   Work -->|"blocker / expired ask"| Intake
   Work --> Review["5. Fresh-Context Review Gate (Daredevil)"]
   Review -->|"VETO"| Work
-  Review -->|"APPROVE (HEAD SHA)"| Debrief["6. Debrief, Log (.hq/log.md) & Memory"]
-  Debrief --> Report["7. Short Fury Report (<=5 lines)"]
+  Review -->|"APPROVE (HEAD SHA)"| Debrief["6. Debrief, Log (Vision) & Memory (Xavier)"]
+  Debrief --> Report["7. Short Cap Report (<=5 lines)"]
 ```
 
 ---

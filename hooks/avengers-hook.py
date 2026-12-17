@@ -21,11 +21,11 @@ from avengers_core.quarantine import (
 
 BLOCK_CMD_PATTERNS = [
     (
-        r"(?:--no-verify\b|\bgit(?:\s+-[Cc]\s+\S+)*\s+commit\b.*(?:\s-n\b|\s-[a-zA-Z]*n[a-zA-Z]*\b))",
+        r"(?:--no-verify\b|\bgit(?:\s+--?[A-Za-z0-9-]+(?:\s+[^-\s]\S*)?)*\s+commit\b.*(?:\s-n\b|\s-[a-zA-Z]*n[a-zA-Z]*\b))",
         "git --no-verify / -n bypasses verification gates",
     ),
     (
-        r"\bgit(?:\s+-[Cc]\s+\S+)*\s+push\s+.*(?:--force(?:-with-lease)?|-f\b|\+)",
+        r"\bgit(?:\s+--?[A-Za-z0-9-]+(?:\s+[^-\s]\S*)?)*\s+push\s+.*(?:--force(?:-with-lease)?|-f\b|\s\+\S+)",
         "force-push requires explicit human approval",
     ),
     (
@@ -92,12 +92,25 @@ def handle_pre_tool_use(repo_root: str, harness: str, payload: dict) -> int:
                 return emit_deny(harness, reason)
         for prot in PROTECTED_WRITE_PATHS:
             p_base = prot.rstrip("/")
-            if p_base in cmd and re.search(
+            if re.search(
+                rf"(?:^|[\s/'\"=]){re.escape(p_base)}(?:$|[\s/'\"])", cmd
+            ) and re.search(
                 r"(?:>|>>|\bsed\s+-i|\bmv\b|\brm\b|\bcp\b|\btee\b|\bdd\b|\bln\b|\btruncate\b|\bchmod\b|\bgit\s+config\b|\bpython3?\s+-c\b)",
                 cmd,
             ):
                 return emit_deny(harness, f"shell mutation of protected path ({prot})")
 
+    tool_name = str(payload.get("tool_name") or payload.get("tool") or "").lower()
+    is_read_only_tool = tool_name in {
+        "read",
+        "view_file",
+        "grep",
+        "glob",
+        "grep_search",
+        "find_by_name",
+        "list_dir",
+        "read_file",
+    }
     target = (
         ti.get("path")
         or ti.get("file_path")
@@ -106,7 +119,7 @@ def handle_pre_tool_use(repo_root: str, harness: str, payload: dict) -> int:
         or ti.get("notebook_path")
         or ""
     )
-    if isinstance(target, str) and target:
+    if isinstance(target, str) and target and not is_read_only_tool:
         real_root = os.path.realpath(repo_root)
         try:
             abs_t = target if os.path.isabs(target) else os.path.join(real_root, target)
@@ -291,11 +304,14 @@ def _process_transcript_cursor(
         [
             sys.executable,
             os.path.join(HQ_ROOT, "scripts/jarvis-lite.py"),
+            "--model",
+            "qwen2.5:3b",
             f"Extract 1 concise engineering rule (<120 chars):\n{snippet}",
         ],
         check=False,
         text=True,
         capture_output=True,
+        timeout=30,
     )
     if jarvis.returncode == 0 and jarvis.stdout.strip():
         lesson = quarantine_untrusted_text(jarvis.stdout.strip().splitlines()[-1])[

@@ -46,8 +46,15 @@ def _scan_python_slop(path: str, rel: str) -> list[dict]:
         return issues
     try:
         tree = ast.parse(txt)
-    except SyntaxError:
-        return issues
+    except SyntaxError as exc:
+        return [
+            {
+                "kind": "syntax_error",
+                "file": rel,
+                "line": exc.lineno or 1,
+                "detail": str(exc),
+            }
+        ]
 
     for node in ast.walk(tree):
         if isinstance(node, ast.ExceptHandler):
@@ -167,7 +174,7 @@ def _scan_prompt_slop(repo_root: str) -> tuple[list[dict], list[dict]]:
 
 def _scan_dead_skills(repo_root: str) -> list[dict]:
     state_dir = resolve_state_dir(repo_root)
-    metrics_path = os.path.join(state_dir, "metrics.jsonl")
+    metrics_path = os.path.join(state_dir, "skill_selections.jsonl")
     if not os.path.exists(metrics_path):
         return []
     cutoff = datetime.now(UTC) - timedelta(days=30)
@@ -177,13 +184,22 @@ def _scan_dead_skills(repo_root: str) -> list[dict]:
             for line in f:
                 try:
                     evt = json.loads(line)
-                    if evt.get("skill"):
-                        dt = datetime.fromisoformat(evt["ts"])
-                        if dt.tzinfo is None:
-                            dt = dt.replace(tzinfo=UTC)
-                        if dt >= cutoff:
+                    raw_ts = evt.get("ts")
+                    if raw_ts is None:
+                        continue
+                    dt = (
+                        datetime.fromtimestamp(float(raw_ts), tz=UTC)
+                        if isinstance(raw_ts, (int, float))
+                        else datetime.fromisoformat(str(raw_ts))
+                    )
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=UTC)
+                    if dt >= cutoff:
+                        for s in evt.get("selected", []):
+                            active.add(s)
+                        if evt.get("skill"):
                             active.add(evt["skill"])
-                except (json.JSONDecodeError, KeyError, ValueError):
+                except (json.JSONDecodeError, KeyError, ValueError, TypeError):
                     continue
     except OSError:
         return []

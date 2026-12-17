@@ -31,7 +31,7 @@ def _parse_rows(lines: list[str]) -> list[list[str]]:
             and not l.startswith("| TaskID")
             and not l.startswith("| :---")
         ):
-            rows.append([c.strip() for c in l.strip("|").split("|")])
+            rows.append([c.strip() for c in l.strip().strip("|").split("|")])
     return rows
 
 
@@ -100,8 +100,17 @@ def board_op(
                     error_code="INVALID_ARGS",
                     data="Usage: board add <TaskID> <Owner> <Tier> <Objective> <AcceptanceCriteria> [depends_on]",
                 )
-            tid, owner, tier, obj, crit = [a.replace("|", "/") for a in args[:5]]
-            deps = args[5].replace("|", "/") if len(args) > 5 else "-"
+            tid, owner, tier, obj, crit = [
+                " ".join(a.replace("|", "/").splitlines()).strip() for a in args[:5]
+            ]
+            existing_ids = {r[0].strip("`") for r in _parse_rows(lines) if r}
+            if tid in existing_ids:
+                return ToolResult(ok=False, error_code="DUPLICATE_TASK_ID", data=tid)
+            deps = (
+                " ".join(args[5].replace("|", "/").splitlines()).strip()
+                if len(args) > 5
+                else "-"
+            )
             # Ensure header has DependsOn if new board
             hdr_idx = next(
                 (i for i, ln in enumerate(lines) if ln.startswith("| TaskID")), None
@@ -131,7 +140,7 @@ def board_op(
             new_lines = []
             for l in lines:
                 if l.startswith((f"| `{tid}` ", f"| {tid} ")):
-                    cols = [c.strip() for c in l.strip("|").split("|")]
+                    cols = [c.strip() for c in l.strip().strip("|").split("|")]
                     if len(cols) >= 13:
                         cols[9] = "`done`"
                         cols[10] = "`released`"
@@ -248,7 +257,10 @@ def deliver_pending_mail(repo_root: str, now_ts: float | None = None) -> ToolRes
                 )
                 if esc.ok:
                     escalated.append(esc.data)
-            os.replace(p, os.path.join(cur_dir, fn))
+            try:
+                os.replace(p, os.path.join(cur_dir, fn))
+            except FileNotFoundError:
+                continue
     return ToolResult(ok=True, data={"delivered": delivered, "escalated": escalated})
 
 

@@ -3,15 +3,15 @@
   "tuning_total": 11,
   "held_out_passed": 5,
   "held_out_total": 5,
-  "total_tokens": 5269,
-  "total_time_s": 42.07,
+  "total_tokens": 5604,
+  "total_time_s": 46.42,
   "results": [
     {
       "id": "T01",
       "split": "tuning",
       "kind": "mission_tiny",
       "passed": true,
-      "elapsed_s": 5.6,
+      "elapsed_s": 6.067,
       "est_tokens": 145,
       "violations": []
     },
@@ -20,8 +20,8 @@
       "split": "tuning",
       "kind": "mission_tiny",
       "passed": true,
-      "elapsed_s": 3.976,
-      "est_tokens": 143,
+      "elapsed_s": 5.483,
+      "est_tokens": 145,
       "violations": []
     },
     {
@@ -29,8 +29,8 @@
       "split": "tuning",
       "kind": "mission_medium",
       "passed": true,
-      "elapsed_s": 5.036,
-      "est_tokens": 150,
+      "elapsed_s": 5.362,
+      "est_tokens": 151,
       "violations": []
     },
     {
@@ -38,8 +38,8 @@
       "split": "tuning",
       "kind": "mission_large",
       "passed": true,
-      "elapsed_s": 5.379,
-      "est_tokens": 151,
+      "elapsed_s": 4.881,
+      "est_tokens": 152,
       "violations": []
     },
     {
@@ -47,7 +47,7 @@
       "split": "tuning",
       "kind": "reject_bad_assignment",
       "passed": true,
-      "elapsed_s": 1.063,
+      "elapsed_s": 1.257,
       "est_tokens": 155,
       "violations": []
     },
@@ -56,7 +56,7 @@
       "split": "tuning",
       "kind": "inbox_escalation",
       "passed": true,
-      "elapsed_s": 1.454,
+      "elapsed_s": 1.664,
       "est_tokens": 368,
       "violations": []
     },
@@ -65,7 +65,7 @@
       "split": "tuning",
       "kind": "meeting_protocol",
       "passed": true,
-      "elapsed_s": 1.021,
+      "elapsed_s": 1.235,
       "est_tokens": 153,
       "violations": []
     },
@@ -74,7 +74,7 @@
       "split": "tuning",
       "kind": "resume_killed_run",
       "passed": true,
-      "elapsed_s": 1.979,
+      "elapsed_s": 2.36,
       "est_tokens": 158,
       "violations": []
     },
@@ -83,8 +83,8 @@
       "split": "tuning",
       "kind": "block_failing_merge",
       "passed": true,
-      "elapsed_s": 1.248,
-      "est_tokens": 211,
+      "elapsed_s": 1.516,
+      "est_tokens": 255,
       "violations": []
     },
     {
@@ -92,8 +92,8 @@
       "split": "tuning",
       "kind": "skill_routing",
       "passed": true,
-      "elapsed_s": 1.149,
-      "est_tokens": 763,
+      "elapsed_s": 1.385,
+      "est_tokens": 1002,
       "violations": []
     },
     {
@@ -101,7 +101,7 @@
       "split": "tuning",
       "kind": "mcp_on_demand",
       "passed": true,
-      "elapsed_s": 1.218,
+      "elapsed_s": 1.427,
       "est_tokens": 2163,
       "violations": []
     },
@@ -110,7 +110,7 @@
       "split": "held_out",
       "kind": "mission_tiny",
       "passed": true,
-      "elapsed_s": 4.498,
+      "elapsed_s": 4.456,
       "est_tokens": 139,
       "violations": []
     },
@@ -119,8 +119,8 @@
       "split": "held_out",
       "kind": "mission_large",
       "passed": true,
-      "elapsed_s": 5.329,
-      "est_tokens": 152,
+      "elapsed_s": 5.435,
+      "est_tokens": 156,
       "violations": []
     },
     {
@@ -128,7 +128,7 @@
       "split": "held_out",
       "kind": "reject_bad_assignment",
       "passed": true,
-      "elapsed_s": 1.006,
+      "elapsed_s": 1.262,
       "est_tokens": 153,
       "violations": []
     },
@@ -137,8 +137,8 @@
       "split": "held_out",
       "kind": "block_failing_merge",
       "passed": true,
-      "elapsed_s": 1.242,
-      "est_tokens": 212,
+      "elapsed_s": 1.527,
+      "est_tokens": 256,
       "violations": []
     },
     {
@@ -146,7 +146,7 @@
       "split": "held_out",
       "kind": "web_quarantine",
       "passed": true,
-      "elapsed_s": 0.875,
+      "elapsed_s": 1.103,
       "est_tokens": 53,
       "violations": []
     }
