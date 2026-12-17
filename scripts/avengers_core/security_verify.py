@@ -240,10 +240,11 @@ def cmd_verify(repo_root: str, hq_root: str) -> ToolResult:
         import shutil
 
         if shutil.which("pytest"):
-            py_test_cmd = ["pytest", "-q"]
+            py_test_cmd = ["pytest", "-q", "-p", "no:cacheprovider"]
         else:
             py_test_cmd = [
                 "python3",
+                "-B",
                 "-m",
                 "unittest",
                 "discover",
