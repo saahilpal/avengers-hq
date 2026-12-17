@@ -1,0 +1,237 @@
+"""Deterministic 4-tier policy enforcement: PreToolUse (exit 2), post-turn git-diff gate, and env -i."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import tomllib
+from fnmatch import fnmatch
+from pathlib import Path
+from typing import Any
+
+from .worktree import git
+
+DEFAULT_POLICY_PATH = Path(__file__).resolve().parent.parent / "config" / "policy.toml"
+
+
+def load_policy(repo_root: Path | None = None) -> dict[str, Any]:
+    if repo_root and (repo_root / "config" / "policy.toml").is_file():
+        p = repo_root / "config" / "policy.toml"
+    else:
+        p = DEFAULT_POLICY_PATH
+    with p.open("rb") as f:
+        return tomllib.load(f)
+
+
+def build_clean_env(policy: dict[str, Any] | None = None) -> dict[str, str]:
+    """Strip project/cloud secrets while keeping native CLI auth (HOME/XDG/PATH) intact."""
+    pol = policy or load_policy()
+    ecfg = pol.get("env", {})
+    preserve = set(ecfg.get("preserve_vars", []))
+    prefixes = tuple(ecfg.get("strip_prefixes", []))
+    suffixes = tuple(ecfg.get("strip_suffixes", []))
+    exact = set(ecfg.get("strip_exact", []))
+
+    out: dict[str, str] = {}
+    for k in preserve:
+        if k in os.environ:
+            out[k] = os.environ[k]
+    for k, v in os.environ.items():
+        if k in out:
+            continue
+        if (
+            k in exact
+            or any(k.startswith(p) for p in prefixes)
+            or any(k.endswith(s) for s in suffixes)
+        ):
+            continue
+        if k.startswith(("CLAUDE_", "CODEX_", "AGY_")):
+            out[k] = v
+    out.setdefault("PATH", "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin")
+    out.setdefault("HOME", os.environ.get("HOME", "/tmp"))
+    return out
+
+
+def snapshot_protected_tests(
+    repo_root: Path, policy: dict[str, Any] | None = None
+) -> list[str]:
+    """Snapshot pre-existing git-tracked test files; workers may still add new test files."""
+    pol = policy or load_policy(repo_root)
+    globs = pol.get("autonomy", {}).get(
+        "protected_test_globs", ["tests/**", "test_*.py", "*_test.py"]
+    )
+    tracked = git(repo_root, "ls-files").stdout.splitlines()
+    protected: list[str] = []
+    for rel in tracked:
+        norm = rel.replace("\\", "/")
+        base = os.path.basename(norm)
+        if any(fnmatch(norm, g) or fnmatch(base, g) for g in globs):
+            protected.append(norm)
+    return sorted(set(protected))
+
+
+def strip_untrusted_repo_configs(
+    wt_dir: Path, policy: dict[str, Any] | None = None
+) -> list[str]:
+    pol = policy or load_policy()
+    removed: list[str] = []
+    for name in pol.get("env", {}).get("untrusted_repo_configs", []):
+        p = wt_dir / name
+        if p.is_dir():
+            import shutil
+
+            shutil.rmtree(p, ignore_errors=True)
+            removed.append(name)
+        elif p.exists():
+            p.unlink(missing_ok=True)
+            removed.append(name)
+    return removed
+
+
+def check_pre_tool_use(
+    payload: dict[str, Any],
+    worktree_root: Path,
+    protected_tests: list[str],
+    policy: dict[str, Any] | None = None,
+) -> tuple[bool, str]:
+    """Return (allowed, reason). Denials map to exit code 2 in Claude PreToolUse."""
+    pol = policy or load_policy()
+    auto = pol.get("autonomy", {})
+    ti = payload.get("tool_input")
+    if not isinstance(ti, dict):
+        return False, "missing tool_input (fail-closed)"
+
+    cmd = ti.get("command") or ti.get("cmd") or ""
+    if isinstance(cmd, str) and cmd:
+        for bad in auto.get("hard_deny_cmds", []):
+            if bad in cmd:
+                return False, f"hard-denied command pattern: {bad}"
+        if re.search(r"\b(?:curl|wget)\b[^\n]*\|\s*(?:sh|bash)\b", cmd):
+            return False, "hard-denied pipe-to-shell"
+
+    target = ti.get("path") or ti.get("file_path") or ""
+    if isinstance(target, str) and target:
+        norm = target.replace("\\", "/")
+        for pat in auto.get("hard_deny_paths", []):
+            if fnmatch(norm, pat) or fnmatch(os.path.basename(norm), pat):
+                return False, f"hard-denied path: {target}"
+        root_real = worktree_root.resolve()
+        cand = Path(target) if os.path.isabs(target) else (root_real / target)
+        real_t = cand.resolve()
+        if os.path.commonpath([str(root_real), str(real_t)]) != str(root_real):
+            return False, f"path escape outside worktree: {target}"
+        rel = str(real_t.relative_to(root_real)).replace("\\", "/")
+        if rel in set(protected_tests):
+            return (
+                False,
+                f"protected pre-existing test file: {rel} (use escalate_broken_test)",
+            )
+
+    return True, "ok"
+
+
+def check_post_turn_diff_gate(
+    wt_dir: Path,
+    protected_tests: list[str],
+    policy: dict[str, Any] | None = None,
+    approved_receipt: dict[str, Any] | None = None,
+) -> tuple[bool, str, dict[str, Any]]:
+    """CLI-agnostic post-turn git-diff gate enforcing blast-radius & protected tests."""
+    pol = policy or load_policy()
+    br = pol.get("blast_radius", {})
+    max_files = int(br.get("max_files", 12))
+    max_loc = int(br.get("max_loc_delta", 500))
+    max_del_pct = int(br.get("max_net_delete_pct", 30))
+    lockfiles = set(br.get("lockfiles", []))
+
+    st = git(wt_dir, "status", "--porcelain").stdout.splitlines()
+    changed_files: list[str] = []
+    new_lockfiles: list[str] = []
+    internal_files = {".workrig-protected-tests.json", ".worktree-port"}
+    for line in st:
+        if len(line) < 4:
+            continue
+        code, rel = line[:2], line[3:].strip().strip('"')
+        if rel in internal_files:
+            continue
+        changed_files.append(rel)
+        if rel in set(protected_tests) and ("M" in code or "D" in code or "R" in code):
+            return (
+                False,
+                f"HARD_DENY: modified/deleted pre-existing test {rel}",
+                {"files": changed_files},
+            )
+        if os.path.basename(rel) in lockfiles and (
+            "A" in code or "?" in code or "M" in code
+        ):
+            new_lockfiles.append(rel)
+
+    numstat = git(wt_dir, "diff", "--numstat", "HEAD").stdout.splitlines()
+    added, deleted = 0, 0
+    for line in numstat:
+        parts = line.split("\t")
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+            added += int(parts[0])
+            deleted += int(parts[1])
+
+    loc_delta = added + deleted
+    total_tracked = max(1, len(git(wt_dir, "ls-files").stdout.splitlines()))
+    deleted_files = sum(1 for ln in st if ln[:2].strip() == "D")
+    net_del_pct = (deleted_files * 100.0) / total_tracked
+
+    metrics = {
+        "files": len(changed_files),
+        "loc_delta": loc_delta,
+        "net_delete_pct": round(net_del_pct, 1),
+        "new_lockfiles": new_lockfiles,
+    }
+    if net_del_pct > max_del_pct and not approved_receipt:
+        return (
+            False,
+            f"PAUSE_BEFORE: net file deletion {net_del_pct:.1f}% > {max_del_pct}%",
+            metrics,
+        )
+    if new_lockfiles and br.get("pause_on_new_lockfile", True) and not approved_receipt:
+        return (
+            False,
+            f"PAUSE_BEFORE: lockfile dependency changed ({new_lockfiles})",
+            metrics,
+        )
+    if len(changed_files) > max_files and not approved_receipt:
+        return (
+            False,
+            f"PAUSE_BEFORE: changed {len(changed_files)} files > {max_files}",
+            metrics,
+        )
+    if loc_delta > max_loc and not approved_receipt:
+        return False, f"PAUSE_BEFORE: loc_delta {loc_delta} > {max_loc}", metrics
+    return True, "ok", metrics
+
+
+def pre_tool_use_main() -> int:
+    """Entry point when invoked as Claude Code PreToolUse hook (exit 2 to block)."""
+    raw = sys.stdin.read() if not sys.stdin.isatty() else ""
+    if not raw.strip():
+        print("Blocked: empty hook payload", file=sys.stderr)
+        return 2
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError:
+        print("Blocked: malformed JSON", file=sys.stderr)
+        return 2
+    wt = Path(os.environ.get("WORKRIG_WORKTREE", os.getcwd())).resolve()
+    pt_file = wt / ".workrig-protected-tests.json"
+    protected = (
+        json.loads(pt_file.read_text(encoding="utf-8")) if pt_file.is_file() else []
+    )
+    ok, reason = check_pre_tool_use(payload, wt, protected)
+    if not ok:
+        print(f"Blocked: {reason}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(pre_tool_use_main())

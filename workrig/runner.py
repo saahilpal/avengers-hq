@@ -1,0 +1,286 @@
+"""CLI subprocess runner (agy/codex/claude), model detection, cold-restart cascade, and R=1 review."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import time
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .blackboard import record_scorecard, update_run
+from .policy_hook import build_clean_env, load_policy
+from .worktree import kill_process_group
+
+DEFAULT_ROUTES_PATH = (
+    Path(__file__).resolve().parent.parent / "config" / "model_routes.toml"
+)
+
+
+@dataclass
+class RunAttempt:
+    ok: bool
+    tier: str
+    cli: str
+    model: str
+    stdout: str
+    stderr: str
+    returncode: int
+    elapsed_s: float
+    timed_out: bool = False
+
+
+def load_routes(repo_root: Path | None = None) -> dict[str, Any]:
+    p = (
+        repo_root / "config" / "model_routes.toml"
+        if repo_root and (repo_root / "config" / "model_routes.toml").is_file()
+        else DEFAULT_ROUTES_PATH
+    )
+    with p.open("rb") as f:
+        return tomllib.load(f)
+
+
+def resolve_available_cli(preferred: str) -> str | None:
+    if preferred != "auto" and shutil.which(preferred):
+        return preferred
+    for cand in ("agy", "codex", "claude"):
+        if shutil.which(cand):
+            return cand
+    return None
+
+
+def detect_cli_model(cli: str, configured: str = "", effort: str = "medium") -> str:
+    """Detect a valid installed model for the CLI instead of hardcoding stale names."""
+    if configured:
+        return configured
+    if cli == "agy" and shutil.which("agy"):
+        p = subprocess.run(
+            ["agy", "models"], check=False, text=True, capture_output=True, timeout=10
+        )
+        models = [
+            ln.split("\t", 1)[0].strip() for ln in p.stdout.splitlines() if "\t" in ln
+        ]
+        for m in models:
+            if effort in m:
+                return m
+        return models[0] if models else ""
+    if cli == "codex":
+        cfg = Path.home() / ".codex" / "config.toml"
+        if cfg.is_file():
+            try:
+                data = tomllib.loads(cfg.read_text(encoding="utf-8"))
+                return str(data.get("model", ""))
+            except (OSError, tomllib.TOMLDecodeError):
+                return ""
+    return ""
+
+
+def build_cli_command(
+    cli: str,
+    prompt: str,
+    model: str = "",
+    effort: str = "medium",
+    sandbox: str = "seatbelt",
+) -> list[str]:
+    if cli == "agy":
+        cmd = [
+            "agy",
+            "--output-format",
+            "text",
+            "--effort",
+            effort,
+            "--mode",
+            "auto",
+        ]
+        if sandbox == "seatbelt":
+            cmd.append("--sandbox")
+        if model:
+            cmd.extend(["--model", model])
+        cmd.extend(["-p", prompt])
+        return cmd
+    if cli == "codex":
+        sb = "workspace-write" if sandbox == "seatbelt" else "danger-full-access"
+        cmd = ["codex", "exec", "-s", sb, "-c", f'model_reasoning_effort="{effort}"']
+        if model:
+            cmd.extend(["-m", model])
+        cmd.append(prompt)
+        return cmd
+    if cli == "claude":
+        cmd = ["claude", "-p", "--permission-mode", "acceptEdits"]
+        if model:
+            cmd.extend(["--model", model])
+        cmd.append(prompt)
+        return cmd
+    raise ValueError(f"Unsupported CLI: {cli}")
+
+
+def invoke_cli_subprocess(
+    repo_root: Path,
+    wt_dir: Path,
+    run_id: str,
+    cli: str,
+    prompt: str,
+    model: str = "",
+    effort: str = "medium",
+    timeout_s: int = 180,
+    sandbox: str = "seatbelt",
+    cmd_override: list[str] | None = None,
+) -> RunAttempt:
+    pol = load_policy(repo_root)
+    env = build_clean_env(pol)
+    env["WORKRIG_WORKTREE"] = str(wt_dir)
+    cmd = cmd_override or build_cli_command(
+        cli, prompt, model=model, effort=effort, sandbox=sandbox
+    )
+    t0 = time.time()
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(wt_dir),
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    update_run(repo_root, run_id, pgid=proc.pid)
+    try:
+        out, err = proc.communicate(timeout=timeout_s)
+        elapsed = round(time.time() - t0, 3)
+        return RunAttempt(
+            ok=proc.returncode == 0,
+            tier="",
+            cli=cli,
+            model=model or "default",
+            stdout=out,
+            stderr=err,
+            returncode=proc.returncode,
+            elapsed_s=elapsed,
+        )
+    except subprocess.TimeoutExpired:
+        kill_process_group(proc.pid)
+        out, err = proc.communicate()
+        return RunAttempt(
+            ok=False,
+            tier="",
+            cli=cli,
+            model=model or "default",
+            stdout=out or "",
+            stderr=(err or "") + f"\nTIMEOUT after {timeout_s}s",
+            returncode=124,
+            elapsed_s=round(time.time() - t0, 3),
+            timed_out=True,
+        )
+
+
+def run_cascade(
+    repo_root: Path,
+    wt_dir: Path,
+    run_id: str,
+    task_type: str,
+    prompt_builder: Any,
+    cli_override: str = "auto",
+    mode_override: str = "auto",
+    sandbox: str = "seatbelt",
+    runner_override: Any = None,
+) -> list[RunAttempt]:
+    """Cold-restart cascade: fast tier first; on timeout/failure, cold-restart on frontier."""
+    routes = load_routes(repo_root)
+    order = routes.get("defaults", {}).get("cascade_order", ["fast", "frontier"])
+    tiers = routes.get("tiers", {})
+    attempts: list[RunAttempt] = []
+    rejected: list[str] = []
+
+    for tier in order:
+        tcfg = tiers.get(tier, {})
+        cli = resolve_available_cli(
+            cli_override if cli_override != "auto" else tcfg.get("cli", "auto")
+        )
+        if not cli:
+            continue
+        effort = str(tcfg.get("effort", "medium"))
+        model = detect_cli_model(cli, str(tcfg.get("model", "")), effort=effort)
+        mode = (
+            tcfg.get("harness_mode", "heavy")
+            if mode_override == "auto"
+            else mode_override
+        )
+        timeout_s = int(tcfg.get("timeout_s", 180))
+        prompt = prompt_builder(mode=mode, rejected=rejected)
+
+        if runner_override:
+            att = runner_override(
+                tier=tier, cli=cli, model=model, prompt=prompt, timeout_s=timeout_s
+            )
+        else:
+            att = invoke_cli_subprocess(
+                repo_root,
+                wt_dir,
+                run_id,
+                cli=cli,
+                prompt=prompt,
+                model=model,
+                effort=effort,
+                timeout_s=timeout_s,
+                sandbox=sandbox,
+            )
+        att.tier = tier
+        attempts.append(att)
+        record_scorecard(
+            repo_root, run_id, task_type, att.model, att.ok, elapsed_s=att.elapsed_s
+        )
+        if att.ok:
+            break
+        rejected.append(f"{tier}/{cli}: exit={att.returncode} timeout={att.timed_out}")
+    return attempts
+
+
+def run_cross_model_review(
+    repo_root: Path,
+    wt_dir: Path,
+    run_id: str,
+    goal: str,
+    diff_text: str,
+    builder_cli: str,
+    runner_override: Any = None,
+) -> dict[str, Any]:
+    """R=1 clean-context, diff-only cross-model reviewer (max 1 round)."""
+    alt_cli = (
+        "codex"
+        if builder_cli != "codex" and shutil.which("codex")
+        else resolve_available_cli("auto")
+    )
+    if not alt_cli:
+        return {
+            "reviewed": False,
+            "approved": True,
+            "notes": "no reviewer CLI available",
+        }
+    review_prompt = (
+        "You are an independent diff-only code reviewer. Approve or flag concrete bugs only.\n"
+        f"Goal: {goal}\n\nDiff:\n{diff_text[:6000]}\n\n"
+        "Reply starting with APPROVE or REJECT followed by 1-3 concise bullets."
+    )
+    if runner_override:
+        att = runner_override(
+            tier="review",
+            cli=alt_cli,
+            model="review",
+            prompt=review_prompt,
+            timeout_s=120,
+        )
+    else:
+        att = invoke_cli_subprocess(
+            repo_root,
+            wt_dir,
+            run_id,
+            cli=alt_cli,
+            prompt=review_prompt,
+            effort="high",
+            timeout_s=120,
+        )
+    txt = att.stdout.strip()
+    approved = att.ok and not txt.upper().startswith("REJECT")
+    return {"reviewed": True, "cli": alt_cli, "approved": approved, "notes": txt[:500]}

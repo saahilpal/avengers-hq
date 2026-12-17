@@ -1,0 +1,27 @@
+[defaults]
+cascade_order = ["fast", "frontier"]
+max_ci_retries = 2
+hard_usd_cap = 2.00
+
+[tiers.fast]
+cli = "agy"
+model = "" # Auto-detected via `agy models` / CLI default
+harness_mode = "heavy"
+timeout_s = 180
+max_turns = 8
+effort = "medium"
+edit_format = "hashline"
+
+[tiers.frontier]
+cli = "codex"
+model = "" # Auto-detected from installed CLI / config
+harness_mode = "minimal"
+timeout_s = 240
+max_turns = 16
+effort = "high"
+edit_format = "str_replace"
+
+[review]
+enabled = true
+max_rounds = 1
+effort = "high"

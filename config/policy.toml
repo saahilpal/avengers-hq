@@ -1,0 +1,44 @@
+[autonomy]
+hard_deny_paths = [
+  ".env",
+  ".env.*",
+  "~/.ssh",
+  "~/.aws",
+  "~/.git-credentials",
+  "hooks/**",
+  ".workrig/**",
+]
+hard_deny_cmds = [
+  "--no-verify",
+  "git remote add",
+  "git push --force",
+  "git push -f",
+  "git push --all",
+  "git push --tags",
+  "git branch -D",
+  "git reset --hard",
+  "terraform destroy",
+  "rm -rf /",
+  "rm -rf ~",
+]
+protected_test_globs = ["tests/**", "test_*.py", "*_test.py"]
+
+[blast_radius]
+max_net_delete_pct = 30
+max_files = 12
+max_loc_delta = 500
+pause_on_new_lockfile = true
+lockfiles = ["package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "uv.lock", "Cargo.lock", "go.sum"]
+
+[circuit_breaker]
+identical_call_nudge = 3
+identical_call_stop = 6
+consecutive_denials_halt = 3
+total_denials_halt = 20
+
+[env]
+preserve_vars = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "TERM", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"]
+strip_prefixes = ["AWS_", "AZURE_", "GCP_", "GOOGLE_APPLICATION_"]
+strip_suffixes = ["_SECRET", "_TOKEN", "_PASSWORD", "_API_KEY", "_PRIVATE_KEY"]
+strip_exact = ["DATABASE_URL", "REDIS_URL", "NPM_TOKEN", "PYPI_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"]
+untrusted_repo_configs = [".claude", ".codex", ".cursor", ".mcp.json"]

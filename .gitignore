@@ -4,6 +4,7 @@ __pycache__/
 *.pyc
 .DS_Store
 .worktrees/
+.workrig/
 **/research_cache/
 **/results.tsv
 **/.eval_tmp/

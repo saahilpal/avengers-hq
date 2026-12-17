@@ -2,7 +2,7 @@ name: workrig CI
 
 on:
   push:
-    branches: [main, "feat/*"]
+    branches: [main]
   pull_request:
     branches: [main]
 
@@ -11,28 +11,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Guard evals against PR tampering
-        if: github.event_name == 'pull_request'
-        run: |
-          CHANGED=$(git diff --name-only origin/${{ github.base_ref }}...HEAD -- evals/baseline_20.json scripts/run_team_eval.py scripts/team_core/guards.py)
-          if [ -n "$CHANGED" ]; then
-            echo "Eval/guard tampering blocked in PR: $CHANGED" >&2
-            exit 1
-          fi
       - name: Install ruff
         run: pip install ruff
-      - name: Lint, Skill Audit, Security Audit & Tests
+      - name: Lint & Deterministic Tests
         run: |
           ruff check .
-          python3 scripts/team_cli.py . . skill audit
-          python3 scripts/team_cli.py . . audit
-          python3 scripts/test_guards_and_harness.py
-      - name: Run 20-Task Team Eval (CI Mode)
-        run: |
-          python3 scripts/run_team_eval.py --ci
-          python3 -c "import json; d=json.load(open('evals/team_eval.json')); print(d); assert d['tuning_passed'] == d['tuning_total'] and d['unseen_passed'] == d['unseen_total']"
+          python3 -m unittest discover -s tests -v

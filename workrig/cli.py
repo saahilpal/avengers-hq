@@ -1,0 +1,112 @@
+"""workrig CLI: run, status (60-second briefing), rollback, and lessons."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+from .blackboard import get_run_briefing
+from .lessons import add_lesson, load_lessons, promote_lesson, prune_lessons
+from .orchestrator import orchestrate_run
+from .worktree import git, rollback_run
+
+
+def _repo_root() -> Path:
+    r = git(Path.cwd(), "rev-parse", "--show-toplevel")
+    return (
+        Path(r.stdout.strip()).resolve()
+        if r.returncode == 0 and r.stdout.strip()
+        else Path.cwd().resolve()
+    )
+
+
+def format_status_briefing(brief: dict | None) -> str:
+    if not brief:
+        return "No workrig runs recorded yet."
+    run = brief["run"]
+    subs = brief["subtasks"]
+    sub = subs[-1] if subs else {}
+    lines = [
+        f"STATUS: {run['run_id']} | {run['status']} | mode={run['mode']} sandbox={run['sandbox']} | goal={run['goal'][:80]}",
+        f"BLAST_RADIUS: worktree={sub.get('worktree_path', 'n/a')} | rollback=workrig rollback {run['run_id']}",
+        f"VERIFY_OUTPUT:\n{sub.get('verify_stdout', '(none)')[:600]}",
+        f"REJECTED_APPROACHES: {sub.get('rejected_approaches', '[]')}",
+        f"SPEND_USD: ${run.get('spend_usd', 0.0):.4f}",
+        f"NEXT_DECISION: {run.get('next_decision', '')}",
+    ]
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        prog="workrig",
+        description="Lean deterministic-first multi-agent coding harness",
+    )
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p_run = sub.add_parser("run", help="Execute a goal in an isolated worktree")
+    p_run.add_argument("goal", help="Plain-language goal")
+    p_run.add_argument("--mode", choices=["auto", "heavy", "minimal"], default="auto")
+    p_run.add_argument("--sandbox", choices=["seatbelt", "microvm"], default="seatbelt")
+    p_run.add_argument(
+        "--cli", choices=["auto", "agy", "claude", "codex"], default="auto"
+    )
+    p_run.add_argument(
+        "--review", action="store_true", help="Force R=1 cross-model diff review"
+    )
+
+    p_st = sub.add_parser("status", help="Print 60-second briefing")
+    p_st.add_argument("run_id", nargs="?", default=None)
+
+    p_rb = sub.add_parser(
+        "rollback", help="Restore git state, remove worktrees, kill process tree"
+    )
+    p_rb.add_argument("run_id")
+
+    p_les = sub.add_parser("lessons", help="Manage .workrig/lessons.jsonl")
+    p_les.add_argument(
+        "action", nargs="?", choices=["list", "add", "prune", "promote"], default="list"
+    )
+    p_les.add_argument("arg", nargs="?", default="")
+
+    ns = ap.parse_args(argv)
+    root = _repo_root()
+
+    if ns.cmd == "run":
+        res = orchestrate_run(
+            root,
+            ns.goal,
+            mode=ns.mode,
+            sandbox=ns.sandbox,
+            cli=ns.cli,
+            review=ns.review,
+        )
+        print(json.dumps(res, indent=2))
+        return 0 if res.get("status") == "PASSED" else 1
+
+    if ns.cmd == "status":
+        print(format_status_briefing(get_run_briefing(root, ns.run_id)))
+        return 0
+
+    if ns.cmd == "rollback":
+        res = rollback_run(root, ns.run_id)
+        print(json.dumps(res, indent=2))
+        return 0
+
+    if ns.cmd == "lessons":
+        if ns.action == "list":
+            print(json.dumps(load_lessons(root), indent=2))
+        elif ns.action == "add" and ns.arg:
+            print(json.dumps(add_lesson(root, ns.arg, origin="manual"), indent=2))
+        elif ns.action == "prune":
+            print(json.dumps({"pruned": prune_lessons(root)}))
+        elif ns.action == "promote" and ns.arg:
+            print(json.dumps({"promoted": promote_lesson(root, ns.arg)}))
+        return 0
+
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
