@@ -10,14 +10,17 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from .blackboard import create_run, update_run, upsert_subtask
+from .blackboard import create_run, get_run_briefing, update_run, upsert_subtask
 from .context_slice import build_context_slice
 from .lessons import add_lesson, search_lessons
 from .policy_hook import (
     check_post_turn_diff_gate,
+    consume_pause_receipt,
+    issue_pause_receipt,
     load_policy,
     snapshot_protected_tests,
     strip_untrusted_repo_configs,
+    wrap_untrusted,
 )
 from .runner import load_routes, run_cascade, run_cross_model_review
 from .worktree import create_pre_ref, create_worktree, git, shadow_snapshot
@@ -113,6 +116,26 @@ def select_skills(goal: str, limit: int = 3) -> list[str]:
     return [f"### Skill: {name}\n{body}" for _, name, body in scored[:limit]]
 
 
+def _collect_full_diff(wt_dir: Path) -> str:
+    """Return tracked git diff plus untracked new files so R=1 review never sees an empty diff."""
+    chunks = [git(wt_dir, "diff", "HEAD").stdout]
+    internal = {
+        ".workrig-protected-tests.json",
+        ".worktree-port",
+        ".workrig-claude-settings.json",
+    }
+    for line in git(wt_dir, "status", "--porcelain").stdout.splitlines():
+        if line.startswith("?? "):
+            rel = line[3:].strip().strip('"')
+            if rel in internal:
+                continue
+            p = wt_dir / rel
+            if p.is_file():
+                body = p.read_text(encoding="utf-8", errors="ignore")[:3000]
+                chunks.append(f"--- /dev/null\n+++ b/{rel}\n{body}")
+    return "\n".join(c for c in chunks if c)
+
+
 def _render_user_turn(
     packet: dict[str, Any],
     lessons: list[dict[str, Any]],
@@ -120,15 +143,19 @@ def _render_user_turn(
     skills: list[str] | None = None,
 ) -> str:
     """Inject all dynamic context (slice, lessons, skills, rejected approaches) into user turn only."""
+    safe_pkt = dict(packet)
+    safe_pkt["file_slice"] = wrap_untrusted(
+        "file_slice", str(packet.get("file_slice", ""))
+    )
     parts = [
         STATIC_SYSTEM_PREFIX,
-        f"## Context Packet\n```json\n{json.dumps(packet, indent=2)}\n```",
+        f"## Context Packet\n```json\n{json.dumps(safe_pkt, indent=2)}\n```",
     ]
     if skills:
         parts.append("## Playbooks\n" + "\n\n".join(skills[:3]))
     if lessons:
         les_txt = "\n".join(f"- [{r['id']}] {r['text']}" for r in lessons)
-        parts.append(f"## Relevant Lessons\n{les_txt}")
+        parts.append("## Relevant Lessons\n" + wrap_untrusted("lessons", les_txt))
     if rejected:
         parts.append(
             "## Rejected Approaches (do not repeat)\n"
@@ -144,6 +171,8 @@ def orchestrate_run(
     sandbox: str = "seatbelt",
     cli: str = "auto",
     review: bool = False,
+    unattended: bool = False,
+    approved_receipt: dict[str, Any] | None = None,
     runner_override: Any = None,
 ) -> dict[str, Any]:
     run_id = f"wr-{uuid.uuid4().hex[:8]}"
@@ -182,6 +211,8 @@ def orchestrate_run(
         cli_override=cli,
         mode_override=mode,
         sandbox=sandbox,
+        unattended=unattended,
+        subtask_id=subtask_id,
         runner_override=runner_override,
     )
     last = attempts[-1] if attempts else None
@@ -207,11 +238,19 @@ def orchestrate_run(
 
     # CLI-agnostic post-turn git-diff gate
     ok_gate, gate_msg, metrics = check_post_turn_diff_gate(
-        wt_dir, protected_tests, load_policy(repo_root)
+        wt_dir,
+        protected_tests,
+        load_policy(repo_root),
+        approved_receipt=approved_receipt,
     )
     if not ok_gate:
         status = "PAUSED" if gate_msg.startswith("PAUSE_BEFORE") else "FAILED"
-        update_run(repo_root, run_id, status=status, next_decision=gate_msg)
+        rid = ""
+        dec = gate_msg
+        if status == "PAUSED":
+            rid = issue_pause_receipt(repo_root, "post_turn_gate", {"run_id": run_id})
+            dec = f"{gate_msg} | approve: workrig resume {run_id} --receipt {rid}"
+        update_run(repo_root, run_id, status=status, next_decision=dec)
         upsert_subtask(
             repo_root,
             subtask_id,
@@ -226,18 +265,59 @@ def orchestrate_run(
             "run_id": run_id,
             "status": status,
             "reason": gate_msg,
+            "receipt_id": rid,
             "metrics": metrics,
         }
 
-    # Deterministic verify (with max_ci_retries budget tracking)
+    # Deterministic verify with bounded CI repair retries
     v_ok, v_out = False, ""
-    for _ in range(max_retries + 1):
+    for ci_idx in range(max_retries + 1):
         v_ok, v_out = run_deterministic_verify(wt_dir)
-        if v_ok:
+        if v_ok or ci_idx >= max_retries:
+            break
+        repair_ctx = [
+            f"CI_VERIFY_FAILED (retry {ci_idx + 1}/{max_retries}):\n{v_out[-1200:]}"
+        ]
+        rep_attempts = run_cascade(
+            repo_root,
+            wt_dir,
+            run_id,
+            task_type="ci_repair",
+            prompt_builder=lambda mode, rejected, rc=repair_ctx: _render_user_turn(
+                _build_context_packet(
+                    run_id,
+                    subtask_id,
+                    goal,
+                    mode,
+                    file_slice,
+                    protected_tests,
+                    verify_cmd,
+                ),
+                lessons,
+                rc + rejected,
+                skills=skills,
+            ),
+            cli_override=cli,
+            mode_override=mode,
+            sandbox=sandbox,
+            unattended=unattended,
+            subtask_id=subtask_id,
+            runner_override=runner_override,
+        )
+        attempts.extend(rep_attempts)
+        shadow_snapshot(wt_dir, run_id, turn=ci_idx + 2)
+        ok_gate, gate_msg, metrics = check_post_turn_diff_gate(
+            wt_dir,
+            protected_tests,
+            load_policy(repo_root),
+            approved_receipt=approved_receipt,
+        )
+        if not ok_gate:
+            v_ok, v_out = False, gate_msg
             break
 
     # R=1 cross-model diff-only review on --review or high-risk diffs
-    diff_txt = git(wt_dir, "diff", "HEAD").stdout
+    diff_txt = _collect_full_diff(wt_dir)
     rev_res = {"reviewed": False, "approved": True, "notes": ""}
     if v_ok and (review or metrics["loc_delta"] > 150 or metrics["files"] > 4):
         rev_res = run_cross_model_review(
@@ -247,6 +327,7 @@ def orchestrate_run(
             goal,
             diff_txt,
             last.cli,
+            sandbox=sandbox,
             runner_override=runner_override,
         )
         if rev_res["reviewed"] and not rev_res["approved"]:
@@ -341,6 +422,7 @@ def orchestrate_parallel(
             cli_override=cli,
             mode_override=mode,
             sandbox=sandbox,
+            subtask_id=sid,
             runner_override=runner_override,
         )
         last = attempts[-1] if attempts else None
@@ -368,7 +450,7 @@ def orchestrate_parallel(
             else (False, f"OUT_OF_SCOPE: {out_of_scope}")
         )
         if v_ok and review:
-            diff_txt = git(wt_dir, "diff", "HEAD").stdout
+            diff_txt = _collect_full_diff(wt_dir)
             rev = run_cross_model_review(
                 repo_root,
                 wt_dir,
@@ -376,6 +458,7 @@ def orchestrate_parallel(
                 spec["goal"],
                 diff_txt,
                 last.cli if last else "agy",
+                sandbox=sandbox,
                 runner_override=runner_override,
             )
             if rev["reviewed"] and not rev["approved"]:
@@ -428,4 +511,55 @@ def orchestrate_parallel(
         "status": overall,
         "overlap": overlap,
         "subtasks": results,
+    }
+
+
+def resume_paused_run(repo_root: Path, run_id: str, receipt_id: str) -> dict[str, Any]:
+    """Consume single-use Pause-Before receipt and re-verify a PAUSED run."""
+    brief = get_run_briefing(repo_root, run_id)
+    if not brief:
+        return {"run_id": run_id, "status": "FAILED", "reason": "UNKNOWN_RUN"}
+    if not consume_pause_receipt(
+        repo_root, receipt_id, "post_turn_gate", {"run_id": run_id}
+    ):
+        return {
+            "run_id": run_id,
+            "status": "FAILED",
+            "reason": "INVALID_OR_USED_RECEIPT",
+        }
+    sub = brief["subtasks"][-1] if brief["subtasks"] else None
+    if not sub:
+        return {"run_id": run_id, "status": "FAILED", "reason": "NO_SUBTASK"}
+    wt_dir = Path(sub["worktree_path"])
+    protected = snapshot_protected_tests(wt_dir, load_policy(repo_root))
+    ok_gate, gate_msg, metrics = check_post_turn_diff_gate(
+        wt_dir,
+        protected,
+        load_policy(repo_root),
+        approved_receipt={"receipt_id": receipt_id},
+    )
+    v_ok, v_out = run_deterministic_verify(wt_dir) if ok_gate else (False, gate_msg)
+    final_status = "PASSED" if v_ok else "FAILED"
+    update_run(
+        repo_root,
+        run_id,
+        status=final_status,
+        next_decision=f"Merge {wt_dir} or rollback: workrig rollback {run_id}",
+    )
+    upsert_subtask(
+        repo_root,
+        sub["subtask_id"],
+        run_id,
+        sub["tier"],
+        sub["cli"],
+        final_status,
+        str(wt_dir),
+        verify_stdout=v_out[-2000:],
+    )
+    return {
+        "run_id": run_id,
+        "status": final_status,
+        "worktree": str(wt_dir),
+        "metrics": metrics,
+        "verify": v_out,
     }

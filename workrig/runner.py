@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .blackboard import record_scorecard, update_run
-from .policy_hook import build_clean_env, load_policy
+from .blackboard import record_scorecard, update_run, update_subtask_pgid
+from .policy_hook import build_clean_env, load_policy, wrap_untrusted
 from .worktree import kill_process_group
 
 DEFAULT_ROUTES_PATH = (
@@ -77,12 +77,39 @@ def detect_cli_model(cli: str, configured: str = "", effort: str = "medium") -> 
     return ""
 
 
+def write_claude_hook_settings(wt_dir: Path) -> Path:
+    """Create a temporary Claude Code settings file registering workrig PreToolUse hook."""
+    import json
+    import sys
+
+    sp = wt_dir / ".workrig-claude-settings.json"
+    cfg = {
+        "hooks": {
+            "PreToolUse": [
+                {
+                    "matcher": "*",
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": f"{sys.executable} -m workrig.policy_hook",
+                        }
+                    ],
+                }
+            ]
+        }
+    }
+    sp.write_text(json.dumps(cfg), encoding="utf-8")
+    return sp
+
+
 def build_cli_command(
     cli: str,
     prompt: str,
     model: str = "",
     effort: str = "medium",
     sandbox: str = "seatbelt",
+    settings_path: Path | None = None,
+    max_turns: int = 0,
 ) -> list[str]:
     if cli == "agy":
         cmd = [
@@ -109,6 +136,10 @@ def build_cli_command(
         return cmd
     if cli == "claude":
         cmd = ["claude", "-p", "--permission-mode", "acceptEdits"]
+        if settings_path:
+            cmd.extend(["--settings", str(settings_path)])
+        if max_turns > 0:
+            cmd.extend(["--max-turns", str(max_turns)])
         if model:
             cmd.extend(["--model", model])
         cmd.append(prompt)
@@ -117,13 +148,17 @@ def build_cli_command(
 
 
 def wrap_sandbox_and_unattended(
-    cmd: list[str], sandbox: str = "seatbelt", unattended: bool = False
+    cmd: list[str],
+    sandbox: str = "seatbelt",
+    unattended: bool = False,
+    wt_dir: Path | None = None,
 ) -> list[str]:
     if sandbox == "microvm":
         if shutil.which("sbx"):
             cmd = ["sbx", "--clone", "--", *cmd]
         elif shutil.which("container"):
-            cmd = ["container", "run", "--rm", *cmd]
+            mount = ["-v", f"{wt_dir}:/workspace", "-w", "/workspace"] if wt_dir else []
+            cmd = ["container", "run", "--rm", *mount, *cmd]
         else:
             raise RuntimeError(
                 "MICROVM_UNAVAILABLE: install `sbx` or Apple `container` for --sandbox microvm"
@@ -144,15 +179,27 @@ def invoke_cli_subprocess(
     timeout_s: int = 180,
     sandbox: str = "seatbelt",
     unattended: bool = False,
+    subtask_id: str = "st-01",
+    max_turns: int = 0,
     cmd_override: list[str] | None = None,
 ) -> RunAttempt:
     pol = load_policy(repo_root)
     env = build_clean_env(pol)
     env["WORKRIG_WORKTREE"] = str(wt_dir)
+    env["WORKRIG_RUN_ID"] = run_id
+    settings_path = write_claude_hook_settings(wt_dir) if cli == "claude" else None
     cmd = cmd_override or build_cli_command(
-        cli, prompt, model=model, effort=effort, sandbox=sandbox
+        cli,
+        prompt,
+        model=model,
+        effort=effort,
+        sandbox=sandbox,
+        settings_path=settings_path,
+        max_turns=max_turns,
     )
-    cmd = wrap_sandbox_and_unattended(cmd, sandbox=sandbox, unattended=unattended)
+    cmd = wrap_sandbox_and_unattended(
+        cmd, sandbox=sandbox, unattended=unattended, wt_dir=wt_dir
+    )
     t0 = time.time()
     proc = subprocess.Popen(
         cmd,
@@ -165,6 +212,7 @@ def invoke_cli_subprocess(
         start_new_session=True,
     )
     update_run(repo_root, run_id, pgid=proc.pid)
+    update_subtask_pgid(repo_root, run_id, subtask_id, proc.pid)
     try:
         out, err = proc.communicate(timeout=timeout_s)
         elapsed = round(time.time() - t0, 3)
@@ -203,6 +251,8 @@ def run_cascade(
     cli_override: str = "auto",
     mode_override: str = "auto",
     sandbox: str = "seatbelt",
+    unattended: bool = False,
+    subtask_id: str = "st-01",
     runner_override: Any = None,
 ) -> list[RunAttempt]:
     """Cold-restart cascade: fast tier first; on timeout/failure, cold-restart on frontier."""
@@ -227,6 +277,7 @@ def run_cascade(
             else mode_override
         )
         timeout_s = int(tcfg.get("timeout_s", 180))
+        max_turns = int(tcfg.get("max_turns", 0))
         prompt = prompt_builder(mode=mode, rejected=rejected)
 
         if runner_override:
@@ -244,6 +295,9 @@ def run_cascade(
                 effort=effort,
                 timeout_s=timeout_s,
                 sandbox=sandbox,
+                unattended=unattended,
+                subtask_id=subtask_id,
+                max_turns=max_turns,
             )
         att.tier = tier
         attempts.append(att)
@@ -252,7 +306,10 @@ def run_cascade(
         )
         if att.ok:
             break
-        rejected.append(f"{tier}/{cli}: exit={att.returncode} timeout={att.timed_out}")
+        err_snip = (att.stderr or att.stdout or "").strip()[:160].replace("\n", " ")
+        rejected.append(
+            f"{tier}/{cli}: exit={att.returncode} timeout={att.timed_out} {err_snip}"
+        )
     return attempts
 
 
@@ -263,27 +320,41 @@ def run_cross_model_review(
     goal: str,
     diff_text: str,
     builder_cli: str,
+    sandbox: str = "seatbelt",
     runner_override: Any = None,
 ) -> dict[str, Any]:
-    """R=1 clean-context, diff-only cross-model reviewer (max 1 round)."""
+    """R=1 clean-context, diff-only cross-model reviewer (max 1 round, fail-closed)."""
+    rcfg = load_routes(repo_root).get("review", {})
+    if not rcfg.get("enabled", True):
+        return {
+            "reviewed": False,
+            "approved": True,
+            "notes": "review disabled in config",
+        }
+    effort = str(rcfg.get("effort", "high"))
     alt_cli = (
         "codex"
         if builder_cli != "codex" and shutil.which("codex")
-        else resolve_available_cli("auto")
+        else (
+            "agy"
+            if builder_cli != "agy" and shutil.which("agy")
+            else resolve_available_cli("auto")
+        )
     ) or (
         "codex"
         if runner_override and builder_cli != "codex"
         else ("agy" if runner_override else None)
     )
-    if not alt_cli:
+    if not alt_cli or (not runner_override and alt_cli == builder_cli):
         return {
             "reviewed": False,
             "approved": True,
-            "notes": "no reviewer CLI available",
+            "notes": "no distinct cross-model reviewer CLI available",
         }
+    wrapped_diff = wrap_untrusted("git_diff", diff_text[:6000])
     review_prompt = (
         "You are an independent diff-only code reviewer. Approve or flag concrete bugs only.\n"
-        f"Goal: {goal}\n\nDiff:\n{diff_text[:6000]}\n\n"
+        f"Goal: {goal}\n\n{wrapped_diff}\n\n"
         "Reply starting with APPROVE or REJECT followed by 1-3 concise bullets."
     )
     if runner_override:
@@ -301,9 +372,10 @@ def run_cross_model_review(
             run_id,
             cli=alt_cli,
             prompt=review_prompt,
-            effort="high",
+            effort=effort,
             timeout_s=120,
+            sandbox=sandbox,
         )
     txt = att.stdout.strip()
-    approved = att.ok and not txt.upper().startswith("REJECT")
+    approved = att.ok and txt.upper().startswith("APPROVE")
     return {"reviewed": True, "cli": alt_cli, "approved": approved, "notes": txt[:500]}

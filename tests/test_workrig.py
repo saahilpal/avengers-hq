@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from workrig.blackboard import create_run, upsert_subtask
+from workrig.blackboard import create_run, get_run_briefing, upsert_subtask
 from workrig.context_slice import build_context_slice
 from workrig.lessons import (
     add_lesson,
@@ -33,7 +33,13 @@ from workrig.policy_hook import (
     issue_pause_receipt,
     snapshot_protected_tests,
 )
-from workrig.runner import RunAttempt, run_cascade, wrap_sandbox_and_unattended
+from workrig.runner import (
+    RunAttempt,
+    build_cli_command,
+    run_cascade,
+    wrap_sandbox_and_unattended,
+    write_claude_hook_settings,
+)
 from workrig.worktree import (
     apply_hashline_edit,
     branch_port,
@@ -390,6 +396,80 @@ class WorkrigPhase1Tests(unittest.TestCase):
             )
             self.assertEqual(res["status"], "PASSED", res)
             self.assertEqual(res["overlap"], [])
+
+    def test_11_multi_run_cli_and_ci_repair(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            _init_repo(tmp)
+
+            # Claude --settings hook wiring check
+            sp = write_claude_hook_settings(tmp)
+            claude_cmd = build_cli_command(
+                "claude", "fix", settings_path=sp, max_turns=5
+            )
+            self.assertIn("--settings", claude_cmd)
+            self.assertIn("--max-turns", claude_cmd)
+
+            # Run 1: passes and creates an untracked test file (loc_delta > 0, visible to R=1 review)
+            saw_diff_in_review: list[str] = []
+
+            def run1_runner(
+                tier: str, cli: str, model: str, prompt: str, timeout_s: int
+            ) -> RunAttempt:
+                if tier == "review":
+                    saw_diff_in_review.append(prompt)
+                    return RunAttempt(
+                        True, tier, cli, model, "APPROVE\n- clean", "", 0, 0.1
+                    )
+                wt = next(iter((tmp / ".worktrees").glob("wr-*-st-01")))
+                (wt / "tests" / "test_r1.py").write_text(
+                    "import unittest\n\n\nclass R1(unittest.TestCase):\n    def test_x(self):\n        self.assertEqual(1, 1)\n",
+                    encoding="utf-8",
+                )
+                return RunAttempt(True, tier, cli, model, "done", "", 0, 0.1)
+
+            r1 = orchestrate_run(
+                tmp, "Add test_r1", review=True, runner_override=run1_runner
+            )
+            self.assertEqual(r1["status"], "PASSED", r1)
+            self.assertGreater(r1["metrics"]["loc_delta"], 0)
+            self.assertIn("test_r1.py", saw_diff_in_review[0])
+
+            # Run 2: fails verify on first turn, then repairs on CI_VERIFY_FAILED retry
+            def run2_runner(
+                tier: str, cli: str, model: str, prompt: str, timeout_s: int
+            ) -> RunAttempt:
+                if tier == "review":
+                    # Fail-closed check: non-APPROVE response rejects
+                    return RunAttempt(
+                        True, tier, cli, model, "LGTM looks fine", "", 0, 0.1
+                    )
+                wt = Path(get_run_briefing(tmp)["subtasks"][-1]["worktree_path"])
+                if "CI_VERIFY_FAILED" in prompt:
+                    (wt / "new_mod.py").write_text("VALUE = 42\n", encoding="utf-8")
+                else:
+                    (wt / "new_mod.py").write_text("VALUE =\n", encoding="utf-8")
+                return RunAttempt(True, tier, cli, model, "ok", "", 0, 0.1)
+
+            r2 = orchestrate_run(
+                tmp, "Add new_mod", review=True, runner_override=run2_runner
+            )
+            # R=1 review returned "LGTM looks fine" (not starting with APPROVE) -> fail-closed FAILED
+            self.assertEqual(r2["status"], "FAILED", r2)
+            self.assertIn("R=1 Review Rejected", r2["verify"])
+
+            # Both runs must retain their own subtask rows (no st-01 PK collision)
+            b1 = get_run_briefing(tmp, r1["run_id"])
+            b2 = get_run_briefing(tmp, r2["run_id"])
+            self.assertEqual(len(b1["subtasks"]), 1)
+            self.assertEqual(len(b2["subtasks"]), 1)
+            self.assertNotEqual(
+                b1["subtasks"][0]["worktree_path"], b2["subtasks"][0]["worktree_path"]
+            )
+
+            # Rollback Run 2 must NOT delete Run 1's worktree
+            rollback_run(tmp, r2["run_id"])
+            self.assertTrue(Path(r1["worktree"]).exists())
 
 
 if __name__ == "__main__":

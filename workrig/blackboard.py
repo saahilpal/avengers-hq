@@ -28,17 +28,19 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 
 CREATE TABLE IF NOT EXISTS subtasks (
-  subtask_id TEXT PRIMARY KEY,
   run_id TEXT NOT NULL REFERENCES runs(run_id),
+  subtask_id TEXT NOT NULL,
   tier TEXT NOT NULL,
   cli TEXT NOT NULL,
   status TEXT NOT NULL,
   worktree_path TEXT NOT NULL,
+  pgid INTEGER,
   artifact_path TEXT DEFAULT '',
   verify_stdout TEXT DEFAULT '',
   rejected_approaches TEXT DEFAULT '[]',
   denials INTEGER DEFAULT 0,
-  identical_calls INTEGER DEFAULT 0
+  identical_calls INTEGER DEFAULT 0,
+  PRIMARY KEY (run_id, subtask_id)
 );
 
 CREATE TABLE IF NOT EXISTS scorecard (
@@ -113,29 +115,43 @@ def upsert_subtask(
     **extra: Any,
 ) -> None:
     rejected = json.dumps(extra.get("rejected_approaches", []))
+    pgid = extra.get("pgid")
     with closing(connect(repo_root)) as conn, conn:
         conn.execute(
-            """INSERT INTO subtasks (subtask_id, run_id, tier, cli, status, worktree_path,
+            """INSERT INTO subtasks (run_id, subtask_id, tier, cli, status, worktree_path, pgid,
                                      artifact_path, verify_stdout, rejected_approaches, denials, identical_calls)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(subtask_id) DO UPDATE SET
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(run_id, subtask_id) DO UPDATE SET
                  tier=excluded.tier, cli=excluded.cli, status=excluded.status,
+                 worktree_path=excluded.worktree_path,
+                 pgid=COALESCE(excluded.pgid, subtasks.pgid),
                  artifact_path=excluded.artifact_path, verify_stdout=excluded.verify_stdout,
                  rejected_approaches=excluded.rejected_approaches,
                  denials=excluded.denials, identical_calls=excluded.identical_calls""",
             (
-                subtask_id,
                 run_id,
+                subtask_id,
                 tier,
                 cli,
                 status,
                 worktree_path,
+                pgid,
                 extra.get("artifact_path", ""),
                 extra.get("verify_stdout", ""),
                 rejected,
                 int(extra.get("denials", 0)),
                 int(extra.get("identical_calls", 0)),
             ),
+        )
+
+
+def update_subtask_pgid(
+    repo_root: Path, run_id: str, subtask_id: str, pgid: int
+) -> None:
+    with closing(connect(repo_root)) as conn, conn:
+        conn.execute(
+            "UPDATE subtasks SET pgid = ? WHERE run_id = ? AND subtask_id = ?",
+            (pgid, run_id, subtask_id),
         )
 
 

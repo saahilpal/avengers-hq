@@ -1,14 +1,15 @@
-"""workrig CLI: run, status (60-second briefing), rollback, and lessons."""
+"""workrig CLI: run, status (60-second briefing), rollback, resume, parallel, and lessons."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from .blackboard import get_run_briefing
 from .lessons import add_lesson, load_lessons, promote_lesson, prune_lessons
-from .orchestrator import orchestrate_run
+from .orchestrator import orchestrate_parallel, orchestrate_run, resume_paused_run
 from .worktree import git, rollback_run
 
 
@@ -55,6 +56,9 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument(
         "--review", action="store_true", help="Force R=1 cross-model diff review"
     )
+    p_run.add_argument(
+        "--unattended", action="store_true", help="Keep macOS awake with caffeinate -i"
+    )
 
     p_st = sub.add_parser("status", help="Print 60-second briefing")
     p_st.add_argument("run_id", nargs="?", default=None)
@@ -63,6 +67,23 @@ def main(argv: list[str] | None = None) -> int:
         "rollback", help="Restore git state, remove worktrees, kill process tree"
     )
     p_rb.add_argument("run_id")
+
+    p_res = sub.add_parser(
+        "resume", help="Approve and resume a PAUSED run using a single-use receipt"
+    )
+    p_res.add_argument("run_id")
+    p_res.add_argument("--receipt", required=True)
+
+    p_par = sub.add_parser(
+        "parallel", help="Run disjoint subtasks in parallel worktrees from JSON spec"
+    )
+    p_par.add_argument(
+        "spec_json", help="Path to JSON array of {subtask_id, goal, owned_files}"
+    )
+    p_par.add_argument(
+        "--cli", choices=["auto", "agy", "claude", "codex"], default="auto"
+    )
+    p_par.add_argument("--sandbox", choices=["seatbelt", "microvm"], default="seatbelt")
 
     p_les = sub.add_parser("lessons", help="Manage .workrig/lessons.jsonl")
     p_les.add_argument(
@@ -81,6 +102,7 @@ def main(argv: list[str] | None = None) -> int:
             sandbox=ns.sandbox,
             cli=ns.cli,
             review=ns.review,
+            unattended=ns.unattended,
         )
         print(json.dumps(res, indent=2))
         return 0 if res.get("status") == "PASSED" else 1
@@ -94,14 +116,31 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(res, indent=2))
         return 0
 
+    if ns.cmd == "resume":
+        res = resume_paused_run(root, ns.run_id, ns.receipt)
+        print(json.dumps(res, indent=2))
+        return 0 if res.get("status") == "PASSED" else 1
+
+    if ns.cmd == "parallel":
+        specs = json.loads(Path(ns.spec_json).read_text(encoding="utf-8"))
+        res = orchestrate_parallel(root, specs, sandbox=ns.sandbox, cli=ns.cli)
+        print(json.dumps(res, indent=2))
+        return 0 if res.get("status") == "PASSED" else 1
+
     if ns.cmd == "lessons":
         if ns.action == "list":
             print(json.dumps(load_lessons(root), indent=2))
-        elif ns.action == "add" and ns.arg:
+        elif ns.action == "add":
+            if not ns.arg:
+                print("Usage: workrig lessons add <text>", file=sys.stderr)
+                return 1
             print(json.dumps(add_lesson(root, ns.arg, origin="manual"), indent=2))
         elif ns.action == "prune":
             print(json.dumps({"pruned": prune_lessons(root)}))
-        elif ns.action == "promote" and ns.arg:
+        elif ns.action == "promote":
+            if not ns.arg:
+                print("Usage: workrig lessons promote <id>", file=sys.stderr)
+                return 1
             print(json.dumps({"promoted": promote_lesson(root, ns.arg)}))
         return 0
 

@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import sys
 import tomllib
 import uuid
@@ -93,6 +94,14 @@ def strip_untrusted_repo_configs(
     return removed
 
 
+def wrap_untrusted(label: str, text: str) -> str:
+    """Quarantine untrusted repo code/diffs/lessons in random-nonce XML delimiters."""
+    nonce = secrets.token_hex(6)
+    return (
+        f'<untrusted_data label="{label}" nonce="{nonce}">\n{text}\n</untrusted_data>'
+    )
+
+
 def check_pre_tool_use(
     payload: dict[str, Any],
     worktree_root: Path,
@@ -108,17 +117,19 @@ def check_pre_tool_use(
 
     cmd = ti.get("command") or ti.get("cmd") or ""
     if isinstance(cmd, str) and cmd:
+        norm_cmd = re.sub(r"\s+", " ", cmd).strip()
         for bad in auto.get("hard_deny_cmds", []):
-            if bad in cmd:
+            if bad in norm_cmd:
                 return False, f"hard-denied command pattern: {bad}"
-        if re.search(r"\b(?:curl|wget)\b[^\n]*\|\s*(?:sh|bash)\b", cmd):
+        if re.search(r"\b(?:curl|wget)\b[^\n]*\|\s*(?:sh|bash)\b", norm_cmd):
             return False, "hard-denied pipe-to-shell"
 
-    target = ti.get("path") or ti.get("file_path") or ""
+    target = ti.get("path") or ti.get("file_path") or ti.get("notebook_path") or ""
     if isinstance(target, str) and target:
-        norm = target.replace("\\", "/")
+        norm = os.path.expanduser(target).replace("\\", "/")
         for pat in auto.get("hard_deny_paths", []):
-            if fnmatch(norm, pat) or fnmatch(os.path.basename(norm), pat):
+            exp_pat = os.path.expanduser(pat)
+            if fnmatch(norm, exp_pat) or fnmatch(os.path.basename(norm), exp_pat):
                 return False, f"hard-denied path: {target}"
         root_real = worktree_root.resolve()
         cand = Path(target) if os.path.isabs(target) else (root_real / target)
@@ -152,7 +163,12 @@ def check_post_turn_diff_gate(
     st = git(wt_dir, "status", "--porcelain").stdout.splitlines()
     changed_files: list[str] = []
     new_lockfiles: list[str] = []
-    internal_files = {".workrig-protected-tests.json", ".worktree-port"}
+    internal_files = {
+        ".workrig-protected-tests.json",
+        ".worktree-port",
+        ".workrig-claude-settings.json",
+    }
+    untracked_files: list[str] = []
     for line in st:
         if len(line) < 4:
             continue
@@ -160,6 +176,8 @@ def check_post_turn_diff_gate(
         if rel in internal_files:
             continue
         changed_files.append(rel)
+        if code == "??":
+            untracked_files.append(rel)
         if rel in set(protected_tests) and ("M" in code or "D" in code or "R" in code):
             return (
                 False,
@@ -178,6 +196,10 @@ def check_post_turn_diff_gate(
         if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
             added += int(parts[0])
             deleted += int(parts[1])
+    for urel in untracked_files:
+        up = wt_dir / urel
+        if up.is_file():
+            added += len(up.read_text(encoding="utf-8", errors="ignore").splitlines())
 
     loc_delta = added + deleted
     total_tracked = max(1, len(git(wt_dir, "ls-files").stdout.splitlines()))

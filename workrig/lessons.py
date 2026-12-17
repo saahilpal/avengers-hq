@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import re
 import sqlite3
@@ -45,10 +46,13 @@ def load_lessons(
 
 def _write_lessons(repo_root: Path, records: list[dict[str, Any]]) -> None:
     p = lessons_path(repo_root)
-    tmp = p.with_suffix(".jsonl.tmp")
-    body = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records)
-    tmp.write_text(body, encoding="utf-8")
-    tmp.replace(p)
+    lp = p.with_suffix(".lock")
+    with lp.open("a+", encoding="utf-8") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        tmp = p.with_suffix(".jsonl.tmp")
+        body = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records)
+        tmp.write_text(body, encoding="utf-8")
+        tmp.replace(p)
     rebuild_fts(repo_root, records)
 
 
@@ -79,8 +83,11 @@ def add_lesson(
         "expires_at": now + ttl_seconds,
     }
     p = lessons_path(repo_root)
-    with p.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    lp = p.with_suffix(".lock")
+    with lp.open("a+", encoding="utf-8") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        with p.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     with closing(connect(repo_root)) as conn, conn:
         conn.execute(
             "INSERT INTO lessons_fts (id, text, origin) VALUES (?, ?, ?)",
@@ -93,9 +100,13 @@ def search_lessons(repo_root: Path, query: str, limit: int = 3) -> list[dict[str
     toks = re.findall(r"[a-zA-Z0-9_]{2,}", query.lower())
     if not toks:
         return load_lessons(repo_root)[:limit]
-    rebuild_fts(repo_root)
     fq = " OR ".join(f'"{t}"' for t in toks[:10])
     with closing(connect(repo_root)) as conn:
+        cnt = conn.execute("SELECT count(*) FROM lessons_fts").fetchone()[0]
+        if cnt == 0 and load_lessons(repo_root):
+            conn.close()
+            rebuild_fts(repo_root)
+            conn = connect(repo_root)
         try:
             rows = conn.execute(
                 "SELECT id, text, origin FROM lessons_fts WHERE lessons_fts MATCH ? ORDER BY bm25(lessons_fts) LIMIT ?",

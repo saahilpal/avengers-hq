@@ -80,6 +80,24 @@ def copy_worktree_includes(repo_root: Path, wt_dir: Path) -> list[str]:
     return copied
 
 
+def _exclude_wt_internal(wt_dir: Path, patterns: tuple[str, ...]) -> None:
+    res = git(wt_dir, "rev-parse", "--git-path", "info/exclude")
+    if res.returncode != 0 or not res.stdout.strip():
+        return
+    exc = Path(res.stdout.strip())
+    if not exc.is_absolute():
+        exc = (wt_dir / exc).resolve()
+    exc.parent.mkdir(parents=True, exist_ok=True)
+    existing = (
+        set(exc.read_text(encoding="utf-8").splitlines()) if exc.is_file() else set()
+    )
+    added = [p for p in patterns if p not in existing]
+    if added:
+        with exc.open("a", encoding="utf-8") as f:
+            for p in added:
+                f.write(p + "\n")
+
+
 def create_worktree(repo_root: Path, run_id: str, subtask_id: str) -> Path:
     wt_dir = repo_root / ".worktrees" / f"{run_id}-{subtask_id}"
     branch = f"workrig/{run_id}-{subtask_id}"
@@ -92,12 +110,19 @@ def create_worktree(repo_root: Path, run_id: str, subtask_id: str) -> Path:
     copy_worktree_includes(repo_root, wt_dir)
     port = branch_port(branch)
     (wt_dir / ".worktree-port").write_text(f"{port}\n", encoding="utf-8")
+    _exclude_wt_internal(
+        wt_dir,
+        (
+            ".worktree-port",
+            ".workrig-protected-tests.json",
+            ".workrig-claude-settings.json",
+        ),
+    )
     return wt_dir
 
 
 def shadow_snapshot(wt_dir: Path, run_id: str, turn: int) -> str:
-    """Capture per-turn git tree snapshot using a private GIT_INDEX_FILE without touching HEAD."""
-    # In a linked worktree .git is a file; store shadow index under repo .workrig/
+    """Capture per-turn git tree snapshot using a private GIT_INDEX_FILE and persist ref."""
     shadow_idx = wt_dir.parent.parent / ".workrig" / f"shadow-{run_id}.idx"
     shadow_idx.parent.mkdir(parents=True, exist_ok=True)
     env = {"GIT_INDEX_FILE": str(shadow_idx)}
@@ -106,6 +131,17 @@ def shadow_snapshot(wt_dir: Path, run_id: str, turn: int) -> str:
     tree = git(wt_dir, "write-tree", env_extra=env).stdout.strip()
     if shadow_idx.exists():
         shadow_idx.unlink()
+    if tree:
+        commit = git(
+            wt_dir, "commit-tree", tree, "-m", f"shadow {run_id} turn {turn}"
+        ).stdout.strip()
+        if commit:
+            git(
+                wt_dir,
+                "update-ref",
+                f"refs/workrig/shadow/{run_id}/turn-{turn}",
+                commit,
+            )
     return f"turn-{turn}:{tree[:12]}"
 
 
@@ -137,6 +173,8 @@ def rollback_run(repo_root: Path, run_id: str) -> dict[str, object]:
     run = brief["run"]
     killed = kill_process_group(run.get("pgid"))
     for sub in brief["subtasks"]:
+        if sub.get("pgid") and sub.get("pgid") != run.get("pgid"):
+            killed = kill_process_group(sub.get("pgid")) or killed
         wt = Path(sub["worktree_path"])
         if wt.exists():
             git(repo_root, "worktree", "remove", "--force", str(wt))
@@ -147,7 +185,7 @@ def rollback_run(repo_root: Path, run_id: str) -> dict[str, object]:
     sha = git(repo_root, "rev-parse", "--verify", pre_ref).stdout.strip()
     if sha:
         git(repo_root, "reset", "--hard", sha)
-        git(repo_root, "clean", "-fd", "-e", ".workrig")
+        git(repo_root, "clean", "-fd", "-e", ".workrig", "-e", ".worktrees")
     update_run(
         repo_root, run_id, status="ROLLED_BACK", next_decision="Rolled back cleanly."
     )
