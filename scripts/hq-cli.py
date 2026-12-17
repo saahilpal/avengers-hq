@@ -10,8 +10,18 @@ import sys
 HQ_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from avengers_core.board_cas import board_op, inbox_op
-from avengers_core.contracts import HERO_REGISTRY, ToolResult, resolve_state_dir
+from avengers_core.board_cas import (
+    board_op,
+    deliver_pending_mail,
+    inbox_op,
+    send_typed_message,
+)
+from avengers_core.contracts import (
+    HERO_REGISTRY,
+    ToolResult,
+    can_call_hero,
+    resolve_state_dir,
+)
 from avengers_core.deslop import run_deslop
 from avengers_core.evolve import run_evolve
 from avengers_core.llm_wire import wire_provider
@@ -316,6 +326,7 @@ def main() -> int:
     if cmd == "run":
         resume_id = None
         urls = []
+        live_llm = "--live" in rest
         prompt_parts = []
         i = 0
         while i < len(rest):
@@ -325,20 +336,62 @@ def main() -> int:
             elif rest[i] == "--url" and i + 1 < len(rest):
                 urls.append(rest[i + 1])
                 i += 2
+            elif rest[i] == "--live":
+                i += 1
             else:
                 prompt_parts.append(rest[i])
                 i += 1
         prompt = " ".join(prompt_parts)
         if not prompt and not resume_id:
             print(
-                'Usage: avengers run "<mission>" [--resume <mission_id>] [--url <url>]',
+                'Usage: avengers run "<mission>" [--resume <mission_id>] [--url <url>] [--live]',
                 file=sys.stderr,
             )
             return 2
         res = run_mission(
-            repo_root, hq_root, prompt, resume_id=resume_id, research_urls=urls or None
+            repo_root,
+            hq_root,
+            prompt,
+            resume_id=resume_id,
+            research_urls=urls or None,
+            live_llm=live_llm,
         )
         return _print_res(res)
+    if cmd == "call":
+        if len(rest) < 4:
+            print(
+                "Usage: avengers call <from_hero> <to_hero> <task_id> <message>",
+                file=sys.stderr,
+            )
+            return 1
+        fh, th, tid = rest[0], rest[1], rest[2]
+        ok_call, reason = can_call_hero(fh, th)
+        if not ok_call:
+            return _print_res(
+                ToolResult(ok=False, error_code="HIERARCHY_DENIED", data=reason)
+            )
+        res = send_typed_message(
+            repo_root, fh, th, "ask", tid, " ".join(rest[3:]), reply_needed=True
+        )
+        if res.ok:
+            deliver_pending_mail(repo_root)
+        return _print_res(res)
+    if cmd == "logs":
+        state_dir = resolve_state_dir(repo_root)
+        tail = 40
+        if "--tail" in rest:
+            ti = rest.index("--tail")
+            if ti + 1 < len(rest):
+                try:
+                    tail = max(1, int(rest[ti + 1]))
+                except ValueError:
+                    tail = 40
+        log_p = os.path.join(state_dir, "log.md")
+        lines = []
+        if os.path.isfile(log_p):
+            with open(log_p, encoding="utf-8", errors="ignore") as lf:
+                lines.extend(lf.read().splitlines()[-tail:])
+        return _print_res(ToolResult(ok=True, data={"log_path": log_p, "lines": lines}))
     if cmd == "meeting":
         if len(rest) < 3:
             print(

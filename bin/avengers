@@ -553,7 +553,7 @@ case "$CMD" in
     shift
     python3 "$HQ_ROOT/scripts/hq-cli.py" "${REPO_ROOT:-$HQ_ROOT}" "$HQ_ROOT" wire "$@"
     ;;
-  board|inbox|spawn|gate|memory|merge|reap|skill|audit|de-slop|evolve|run|freeze-tests|meeting|mcp|crawl|verify-claims|cost|reserve)
+  board|inbox|spawn|gate|memory|merge|reap|skill|audit|de-slop|evolve|run|freeze-tests|meeting|mcp|crawl|verify-claims|cost|reserve|logs|call)
     require_git_repo
     sub="$1"
     shift

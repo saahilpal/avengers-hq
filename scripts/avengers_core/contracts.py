@@ -130,7 +130,41 @@ HERO_REGISTRY: dict[str, dict[str, str]] = {
 }
 
 VALID_HEROES = set(HERO_REGISTRY.keys()) | {"jarvis-lite"}
+MANAGER_HEROES = {"cap"}
+HERO_TIER = {
+    "cap": 1,  # Commander (Leadership) - never writes code directly, delegates to all
+    "fury": 2,
+    "stark": 2,
+    "shuri": 2,
+    "spiderman": 2,
+    "loki": 2,
+    "vision": 2,
+    "daredevil": 2,  # Dept Leads
+    "thor": 3,
+    "wanda": 3,
+    "strange": 3,
+    "widow": 3,
+    "punisher": 3,
+    "hulk": 3,
+    "xavier": 3,
+    "wong": 3,
+    "hawkeye": 3,
+    "panther": 3,
+    "jarvis-lite": 4,
+}
 VALID_MESSAGE_TYPES = {"ask", "answer", "handoff", "blocker", "disagree", "status"}
+
+
+def can_call_hero(from_hero: str, to_hero: str) -> tuple[bool, str]:
+    """Enforce proper hierarchy: any Hero can call peers, lower tiers, or escalate to Lead/Commander."""
+    fh, th = from_hero.lower(), to_hero.lower()
+    if fh not in VALID_HEROES or th not in VALID_HEROES:
+        return False, f"Unknown hero in call: {fh} -> {th}"
+    if fh == th:
+        return False, "Hero cannot call itself"
+    if th == "hulk":
+        return fh == "cap", "Hulk can only be called by Commander (cap) on boss order"
+    return True, f"tier_{HERO_TIER.get(fh, 3)}->tier_{HERO_TIER.get(th, 3)}"
 
 
 @dataclass
@@ -168,7 +202,9 @@ def validate_assignment(data: dict[str, Any]) -> tuple[bool, list[str]]:
         errors.append("invalid_task_id")
 
     hero = str(data.get("hero", "")).lower()
-    if hero and hero not in VALID_HEROES:
+    if hero in MANAGER_HEROES:
+        errors.append(f"manager_cannot_execute:{hero}")
+    elif hero and hero not in VALID_HEROES:
         errors.append(f"unknown_hero:{hero}")
 
     owned = data.get("owned_files")

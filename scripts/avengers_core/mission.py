@@ -283,6 +283,7 @@ def run_mission(
     node_cmds: dict[str, str] | None = None,
     tier: str = "auto",
     research_urls: list[str] | None = None,
+    live_llm: bool = False,
 ) -> ToolResult:
     state_dir = resolve_state_dir(repo_root)
     if resume_id:
@@ -460,6 +461,29 @@ def run_mission(
                         None,
                     )
                 node["capsule"] = compile_context_capsule(repo_root, hq_root, mid, node)
+                if (
+                    live_llm
+                    and node["id"] not in (node_cmds or {})
+                    and node["hero"] in {"thor", "stark", "shuri"}
+                ):
+                    import shlex
+
+                    worker_mod = os.path.join(
+                        hq_root, "scripts/avengers_core/worker_exec.py"
+                    )
+                    cmd = (
+                        f"env PYTHONPATH={shlex.quote(os.path.join(hq_root, 'scripts'))} "
+                        f"{shlex.quote(sys.executable)} -m avengers_core.worker_exec . "
+                        f"{shlex.quote(node['capsule'])} {shlex.quote(node.get('goal', dag['prompt']))}"
+                    )
+                    if not os.path.isfile(worker_mod):
+                        return (
+                            node,
+                            ToolResult(
+                                ok=False, error_code="WORKER_MISSING", data=worker_mod
+                            ),
+                            None,
+                        )
                 sp = spawn_worker(
                     repo_root, assignment["task_id"], cmd, assignment=assignment
                 )
@@ -573,6 +597,13 @@ def run_mission(
         )
         dag["review"] = rev.data
         if not rev.ok:
+            memory_op(
+                repo_root,
+                "add",
+                impl_hero,
+                f"What failed: {(rev.data or {}).get('blocking_issues')} -> Root cause: review veto -> Rule: verify before review",
+                layer="Episodic",
+            )
             _save_mission(state_dir, dag)
             return rev
         append_event(repo_root, mid, "REVIEW_GATE", "STAGE_COMPLETED", payload=rev.data)
