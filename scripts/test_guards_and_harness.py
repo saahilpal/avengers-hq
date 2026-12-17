@@ -155,6 +155,17 @@ class LeanHarnessTests(unittest.TestCase):
                 tmp, "engineering", "ERR1", "Always run verify_code before merge"
             )
             self.assertTrue(search_lessons(tmp, "verify_code"))
+            # Specific skill selection + on-demand body loading
+            from team_core.router import load_skill_bodies, select_skills
+
+            picks = select_skills(
+                tmp,
+                HQ_ROOT,
+                "Build hybrid BM25 RAG with rerank and RAGAS evals",
+                top_k=3,
+            )
+            self.assertIn("rag-and-evals", picks)
+            self.assertIn("## Skill: rag-and-evals", load_skill_bodies(HQ_ROOT, picks))
 
 
 if __name__ == "__main__":

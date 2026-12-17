@@ -12,7 +12,7 @@ from .guards import (
     safe_git_cmd,
     verify_code,
 )
-from .router import route_job, select_skills
+from .router import load_skill_bodies, route_job, select_skills
 from .state import (
     append_event,
     atomic_write,
@@ -119,12 +119,14 @@ def run_job(
             next_action="Start Ollama or install claude/codex/agy CLI",
         )
 
+    skills_ctx = load_skill_bodies(hq_root, assignment["skills"])
     wk = run_worker_in_worktree(
         repo_root,
         assignment["task_id"],
         prompt,
         runner=runner,
         cmd_override=cmd_override,
+        skills_context=skills_ctx,
     )
     if not wk.ok:
         record_lesson(

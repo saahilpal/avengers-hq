@@ -136,6 +136,7 @@ def run_worker_in_worktree(
     max_steps: int = 6,
     runner: str = "llm-loop",
     cmd_override: str | None = None,
+    skills_context: str = "",
 ) -> ToolResult:
     wt_dir = os.path.join(repo_root, ".worktrees", task_id)
     branch = f"work/{task_id}"
@@ -168,10 +169,13 @@ def run_worker_in_worktree(
         )
 
     if runner in {"claude", "codex", "agy"}:
+        full_goal = (
+            f"{prompt_goal}\n\n{skills_context}" if skills_context else prompt_goal
+        )
         cli = (
-            [runner, "-p", prompt_goal]
+            [runner, "-p", full_goal]
             if runner != "codex"
-            else ["codex", "exec", "--full-auto", prompt_goal]
+            else ["codex", "exec", "--full-auto", full_goal]
         )
         p = subprocess.run(
             cli,
@@ -201,6 +205,11 @@ def run_worker_in_worktree(
     for step in range(1, max_steps + 1):
         p_txt = (
             f"Goal: {prompt_goal}\nFiles: {files}\n"
+            + (
+                f"Selected Skills:\n{skills_context}\n"
+                if step == 1 and skills_context
+                else ""
+            )
             + ("\n".join(snippets) + "\n" if step == 1 and snippets else "")
             + ("History:\n" + "\n".join(history[-4:]) + "\n" if history else "")
             + "Respond ONLY with valid JSON. Either:\n"

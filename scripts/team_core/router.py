@@ -39,6 +39,21 @@ def get_startup_index(hq_root: str) -> dict[str, str]:
     return {k: v["desc"] for k, v in discover_skills(hq_root).items()}
 
 
+def load_skill_bodies(
+    hq_root: str, skill_names: list[str], max_chars_each: int = 1200
+) -> str:
+    """Load ONLY the selected <=3 SKILL.md files on demand for worker execution."""
+    cat = discover_skills(hq_root)
+    parts: list[str] = []
+    for sname in skill_names[:3]:
+        info = cat.get(sname)
+        if not info:
+            continue
+        with open(info["path"], encoding="utf-8", errors="ignore") as f:
+            parts.append(f"## Skill: {sname}\n{f.read()[:max_chars_each]}")
+    return "\n\n".join(parts)
+
+
 def select_skills(
     repo_root: str, hq_root: str, query: str, top_k: int = 3
 ) -> list[str]:
