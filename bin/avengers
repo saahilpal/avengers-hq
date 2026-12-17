@@ -305,12 +305,25 @@ link_department_weapons() {
   done
 }
 
+update_hq() {
+  [ "${AVENGERS_NO_UPDATE:-0}" = "1" ] && return 0
+  [ -d "$HQ_ROOT/.git" ] || return 0
+  local branch
+  branch="$(git -C "$HQ_ROOT" branch --show-current 2>/dev/null || true)"
+  if [ "$branch" = "main" ] && [ -z "$(git -C "$HQ_ROOT" status --porcelain 2>/dev/null || true)" ]; then
+    if git -C "$HQ_ROOT" pull --ff-only --quiet origin main 2>/dev/null; then
+      echo "Avengers HQ updated from origin/main ($(git -C "$HQ_ROOT" rev-parse --short HEAD))."
+    fi
+  fi
+}
+
 cmd_init() {
   require_git_repo
   if [ "$REPO_ROOT" = "$HQ_ROOT" ]; then
     echo "Error: already inside Central HQ ($HQ_ROOT)." >&2
     exit 1
   fi
+  update_hq
 
   mkdir -p "$REPO_ROOT/.hq/memory" "$REPO_ROOT/.hq/inbox" "$REPO_ROOT/.hq/book" "$REPO_ROOT/.cursor/rules"
 
@@ -486,8 +499,14 @@ case "$CMD" in
     fi
     ;;
   assemble|init|setup)
+    if [ "${2:-}" = "--no-update" ]; then
+      export AVENGERS_NO_UPDATE=1
+    fi
     cmd_init
     "$HQ_ROOT/hooks/session-start.sh" fury
+    ;;
+  update)
+    AVENGERS_NO_UPDATE=0 update_hq
     ;;
   status) cmd_status ;;
   boot) cmd_boot ;;
