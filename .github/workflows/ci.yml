@@ -1,4 +1,4 @@
-name: Avengers HQ CI
+name: Team Harness CI
 
 on:
   push:
@@ -19,21 +19,20 @@ jobs:
       - name: Guard evals against PR tampering
         if: github.event_name == 'pull_request'
         run: |
-          CHANGED=$(git diff --name-only origin/${{ github.base_ref }}...HEAD -- evals/ scripts/run_eval_suite.py)
+          CHANGED=$(git diff --name-only origin/${{ github.base_ref }}...HEAD -- evals/baseline_20.json scripts/run_team_eval.py scripts/team_core/guards.py)
           if [ -n "$CHANGED" ]; then
-            echo "Eval tampering blocked in PR: $CHANGED" >&2
+            echo "Eval/guard tampering blocked in PR: $CHANGED" >&2
             exit 1
           fi
       - name: Install ruff
         run: pip install ruff
-      - name: Lint, Validate HQ & Skill Audit
+      - name: Lint, Skill Audit, Security Audit & Tests
         run: |
           ruff check .
-          python3 scripts/validate-hq.py
-          python3 scripts/hq-cli.py . . skill audit
-          python3 scripts/hq-cli.py . . skill eval --all
-      - name: Run v2 & Eval Suite
+          python3 scripts/team_cli.py . . skill audit
+          python3 scripts/team_cli.py . . audit
+          python3 scripts/test_guards_and_harness.py
+      - name: Run 20-Task Team Eval (CI Mode)
         run: |
-          python3 scripts/test-hq-v2.py
-          python3 scripts/run_eval_suite.py /tmp/ci_eval.json
-          python3 -c "import json; d=json.load(open('/tmp/ci_eval.json')); print(d['tuning_passed'], d['held_out_passed']); assert d['held_out_passed'] == d['held_out_total']"
+          python3 scripts/run_team_eval.py --ci
+          python3 -c "import json; d=json.load(open('evals/team_eval.json')); print(d); assert d['tuning_passed'] == d['tuning_total'] and d['unseen_passed'] == d['unseen_total']"

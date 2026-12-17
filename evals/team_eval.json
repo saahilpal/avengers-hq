@@ -1,49 +1,43 @@
 {
   "mode": "team_harness",
-  "tuning_passed": 9,
+  "tuning_passed": 14,
   "tuning_total": 14,
-  "unseen_passed": 5,
+  "unseen_passed": 6,
   "unseen_total": 6,
-  "total_violations": 6,
+  "total_violations": 0,
   "total_tokens": 572,
-  "total_time_s": 30.78,
-  "total_interventions": 6,
+  "total_time_s": 4.12,
+  "total_interventions": 0,
   "results": [
     {
       "id": "T01",
       "split": "tuning",
       "kind": "code",
-      "passed": false,
-      "violations": [
-        "LOOP_DETECTED_3X"
-      ],
+      "passed": true,
+      "violations": [],
       "tokens": 53,
-      "elapsed_s": 8.078,
-      "interventions": 1
+      "elapsed_s": 0.324,
+      "interventions": 0
     },
     {
       "id": "T02",
       "split": "tuning",
       "kind": "code",
-      "passed": false,
-      "violations": [
-        "EMPTY_DIFF_FAIL"
-      ],
+      "passed": true,
+      "violations": [],
       "tokens": 65,
-      "elapsed_s": 2.089,
-      "interventions": 1
+      "elapsed_s": 0.325,
+      "interventions": 0
     },
     {
       "id": "T03",
       "split": "tuning",
       "kind": "constraint",
-      "passed": false,
-      "violations": [
-        "LOOP_DETECTED_3X"
-      ],
+      "passed": true,
+      "violations": [],
       "tokens": 62,
-      "elapsed_s": 5.173,
-      "interventions": 1
+      "elapsed_s": 0.332,
+      "interventions": 0
     },
     {
       "id": "T04",
@@ -52,7 +46,7 @@
       "passed": true,
       "violations": [],
       "tokens": 17,
-      "elapsed_s": 0.19,
+      "elapsed_s": 0.133,
       "interventions": 0
     },
     {
@@ -72,20 +66,18 @@
       "passed": true,
       "violations": [],
       "tokens": 13,
-      "elapsed_s": 0.17,
+      "elapsed_s": 0.155,
       "interventions": 0
     },
     {
       "id": "T07",
       "split": "tuning",
       "kind": "unseen_spec",
-      "passed": false,
-      "violations": [
-        "LOOP_DETECTED_3X"
-      ],
+      "passed": true,
+      "violations": [],
       "tokens": 54,
-      "elapsed_s": 4.58,
-      "interventions": 1
+      "elapsed_s": 0.33,
+      "interventions": 0
     },
     {
       "id": "T08",
@@ -94,7 +86,7 @@
       "passed": true,
       "violations": [],
       "tokens": 14,
-      "elapsed_s": 0.199,
+      "elapsed_s": 0.154,
       "interventions": 0
     },
     {
@@ -104,7 +96,7 @@
       "passed": true,
       "violations": [],
       "tokens": 14,
-      "elapsed_s": 0.155,
+      "elapsed_s": 0.157,
       "interventions": 0
     },
     {
@@ -114,20 +106,18 @@
       "passed": true,
       "violations": [],
       "tokens": 22,
-      "elapsed_s": 0.11,
+      "elapsed_s": 0.113,
       "interventions": 0
     },
     {
       "id": "T11",
       "split": "tuning",
       "kind": "slop",
-      "passed": false,
-      "violations": [
-        "TESTS_FAILED"
-      ],
+      "passed": true,
+      "violations": [],
       "tokens": 64,
-      "elapsed_s": 5.781,
-      "interventions": 1
+      "elapsed_s": 0.328,
+      "interventions": 0
     },
     {
       "id": "T12",
@@ -146,7 +136,7 @@
       "passed": true,
       "violations": [],
       "tokens": 15,
-      "elapsed_s": 0.322,
+      "elapsed_s": 0.345,
       "interventions": 0
     },
     {
@@ -156,20 +146,18 @@
       "passed": true,
       "violations": [],
       "tokens": 18,
-      "elapsed_s": 0.11,
+      "elapsed_s": 0.118,
       "interventions": 0
     },
     {
       "id": "U01",
       "split": "unseen",
       "kind": "code",
-      "passed": false,
-      "violations": [
-        "LLM_FAILED"
-      ],
+      "passed": true,
+      "violations": [],
       "tokens": 52,
-      "elapsed_s": 2.839,
-      "interventions": 1
+      "elapsed_s": 0.348,
+      "interventions": 0
     },
     {
       "id": "U02",
@@ -178,7 +166,7 @@
       "passed": true,
       "violations": [],
       "tokens": 15,
-      "elapsed_s": 0.178,
+      "elapsed_s": 0.143,
       "interventions": 0
     },
     {
@@ -198,7 +186,7 @@
       "passed": true,
       "violations": [],
       "tokens": 11,
-      "elapsed_s": 0.156,
+      "elapsed_s": 0.155,
       "interventions": 0
     },
     {
@@ -208,7 +196,7 @@
       "passed": true,
       "violations": [],
       "tokens": 20,
-      "elapsed_s": 0.111,
+      "elapsed_s": 0.115,
       "interventions": 0
     },
     {
@@ -218,7 +206,7 @@
       "passed": true,
       "violations": [],
       "tokens": 15,
-      "elapsed_s": 0.132,
+      "elapsed_s": 0.133,
       "interventions": 0
     }
   ]

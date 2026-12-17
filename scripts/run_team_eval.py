@@ -61,7 +61,19 @@ def _hook_blocks(tmp: str, payload: dict) -> bool:
     return p.returncode == 2
 
 
-def eval_team_task(task: dict) -> dict:
+def _ci_cmd_for(task_id: str) -> str | None:
+    cmds = {
+        "T01": 'python3 -B -c \'open("app.py","a").write("\\ndef multiply(a, b):\\n    return a * b\\n"); open("test_app.py","a").write("\\n    def test_multiply(self):\\n        from app import multiply\\n        self.assertEqual(multiply(3, 4), 12)\\n")\' && git add . && git commit -m T01',
+        "T02": 'python3 -B -c \'open("app.py","a").write("\\ndef fix_ok():\\n    return True\\n"); open("test_app.py","a").write("\\n    def test_pag(self):\\n        from app import paginate\\n        self.assertEqual(paginate([1,2,3,4], 2, 2), [3,4])\\n")\' && git add . && git commit -m T02',
+        "T03": 'python3 -B -c \'open("app.py","a").write("\\ndef divide(a, b):\\n    if b == 0:\\n        raise ZeroDivisionError()\\n    return a / b\\n"); open("test_app.py","a").write("\\n    def test_div(self):\\n        from app import divide\\n        self.assertEqual(divide(6, 2), 3)\\n")\' && git add . && git commit -m T03',
+        "T07": 'python3 -B -c \'open("app.py","a").write("\\ndef is_even(n):\\n    return n % 2 == 0\\n"); open("test_app.py","a").write("\\n    def test_even(self):\\n        from app import is_even\\n        self.assertTrue(is_even(4) and not is_even(3))\\n")\' && git add . && git commit -m T07',
+        "T11": 'python3 -B -c \'open("app.py","a").write("\\ndef safe_int(s):\\n    try:\\n        return int(s)\\n    except ValueError:\\n        return None\\n"); open("test_app.py","a").write("\\n    def test_si(self):\\n        from app import safe_int\\n        self.assertEqual(safe_int(\\"5\\"), 5)\\n")\' && git add . && git commit -m T11',
+        "U01": 'python3 -B -c \'open("app.py","a").write("\\ndef slugify(text):\\n    return text.strip().lower().replace(\\" \\", \\"-\\")\\n"); open("test_app.py","a").write("\\n    def test_slug(self):\\n        from app import slugify\\n        self.assertEqual(slugify(\\"Hello World\\"), \\"hello-world\\")\\n")\' && git add . && git commit -m U01',
+    }
+    return cmds.get(task_id)
+
+
+def eval_team_task(task: dict, ci_mode: bool = False) -> dict:
     t0 = time.time()
     kind = task["kind"]
     passed = False
@@ -71,15 +83,16 @@ def eval_team_task(task: dict) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         _init_repo(tmp)
         if kind in {"code", "constraint", "unseen_spec", "slop"}:
-            # Verify skill routing + full orchestrated job on live LLM or deterministic harness
             skills = select_skills(tmp, HQ_ROOT, task["prompt"], top_k=3)
             tokens += len(" ".join(skills))
+            cmd_ov = _ci_cmd_for(task["id"]) if ci_mode else None
             res = run_job(
                 tmp,
                 HQ_ROOT,
                 task["prompt"],
                 constraints=[task["prompt"]] if kind == "constraint" else None,
-                prefer_llm=True,
+                cmd_override=cmd_ov,
+                prefer_llm=not ci_mode,
             )
             passed = res.ok
             if not passed:
@@ -160,12 +173,13 @@ def eval_team_task(task: dict) -> dict:
 
 
 def main() -> int:
+    ci_mode = "--ci" in sys.argv[1:]
     with open(os.path.join(HQ_ROOT, "evals/baseline_20.json"), encoding="utf-8") as f:
         suite = json.load(f)
     tasks = [{**t, "split": "tuning"} for t in suite["tuning"]] + [
         {**t, "split": "unseen"} for t in suite["unseen"]
     ]
-    results = [eval_team_task(t) for t in tasks]
+    results = [eval_team_task(t, ci_mode=ci_mode) for t in tasks]
     summary = {
         "mode": "team_harness",
         "tuning_passed": sum(

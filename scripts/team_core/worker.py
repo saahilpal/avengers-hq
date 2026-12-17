@@ -203,7 +203,12 @@ def run_worker_in_worktree(
             f"Goal: {prompt_goal}\nFiles: {files}\n"
             + ("\n".join(snippets) + "\n" if step == 1 and snippets else "")
             + ("History:\n" + "\n".join(history[-4:]) + "\n" if history else "")
-            + 'Respond ONLY JSON: {"tool":"str_replace","path":"...","old_str":"...","new_str":"..."} OR {"tool":"create_file","path":"...","content":"..."} OR {"tool":"run_cmd","cmd":"python3 -B -m unittest"} OR {"tool":"finish","msg":"..."} OR {"edits":[{"path":"...","content":"..."}]}'
+            + "Respond ONLY with valid JSON. Either:\n"
+            + '1) {"edits":[{"path":"app.py","content":"full updated file"},{"path":"test_app.py","content":"full updated test"}]}\n'
+            + '2) {"tool":"str_replace","path":"...","old_str":"...","new_str":"..."}\n'
+            + '3) {"tool":"create_file","path":"...","content":"..."}\n'
+            + '4) {"tool":"run_cmd","cmd":"python3 -B -m unittest"}\n'
+            + '5) {"tool":"finish","msg":"..."}'
         )
         res = _call_local_llm(p_txt)
         if not res.ok:
@@ -232,15 +237,23 @@ def run_worker_in_worktree(
         if seen_fps[fp] >= 3:
             return ToolResult(ok=False, error_code="LOOP_DETECTED_3X", data=fp)
         if tool == "str_replace":
+            rel_sr = str(act.get("path", ""))
             ok_sr, msg = apply_str_replace(
                 wt_dir,
-                str(act.get("path", "")),
+                rel_sr,
                 str(act.get("old_str", "")),
                 str(act.get("new_str", "")),
             )
             if ok_sr:
-                changed.append(str(act["path"]))
-            history.append(msg)
+                changed.append(rel_sr)
+                history.append(msg)
+            else:
+                try:
+                    history.append(
+                        f"{msg}\nCurrent file:\n{paginated_read(wt_dir, rel_sr, 1, 60)}"
+                    )
+                except (OSError, ValueError):
+                    history.append(msg)
         elif tool == "create_file":
             rel = str(act.get("path", ""))
             full = safe_rel_path(wt_dir, rel)

@@ -1,29 +1,19 @@
 {
-  "name": "avengers-hq",
-  "version": "1.0.0",
-  "description": "Central multi-agent AI company HQ with one-command repo attach (`avengers assemble`) and zero git pollution.",
+  "name": "team-harness",
+  "version": "2.0.0",
+  "description": "Lean Python 3.11+ stdlib multi-department AI engineering harness for Claude Code, Codex CLI, Antigravity, and headless runs.",
   "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/saahilpal/avengers-hq.git"
-  },
   "bin": {
-    "avengers": "./bin/avengers",
-    "fury": "./bin/avengers"
+    "team": "./bin/team"
   },
   "files": [
     "AGENTS.md",
     "README.md",
     "install.sh",
-    "assets/",
-    "bin/",
-    "adapters/",
-    "hooks/",
+    "bin/team",
+    "hooks/safety_hook.py",
     "scripts/",
-    ".agents/",
-    ".team/constitution.md",
-    ".team/org-chart.md",
-    ".team/book/",
-    ".team/proposals/"
+    "departments/",
+    "skills/"
   ]
 }
