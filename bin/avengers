@@ -409,9 +409,22 @@ cmd_boot() {
 
 cmd_map() {
   require_git_repo
-  ensure_exclude ".synap/"
-  if command -v synap >/dev/null 2>&1; then
-    (cd "$REPO_ROOT" && synap skeleton .) || (cd "$REPO_ROOT" && git ls-files | head -n 80)
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$REPO_ROOT" <<'PY'
+import ast, os, subprocess, sys
+root = sys.argv[1]
+files = subprocess.run(["git", "-C", root, "ls-files"], check=False, text=True, capture_output=True).stdout.splitlines()[:80]
+for rel in files:
+    if rel.endswith(".py") and os.path.isfile(os.path.join(root, rel)):
+        try:
+            tree = ast.parse(open(os.path.join(root, rel), encoding="utf-8", errors="ignore").read())
+            syms = [f"{n.name}:{n.lineno}" for n in tree.body if isinstance(n, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))]
+            print(f"{rel} [{', '.join(syms[:12])}]" if syms else rel)
+        except SyntaxError:
+            print(rel)
+    else:
+        print(rel)
+PY
   else
     (cd "$REPO_ROOT" && git ls-files | head -n 80)
   fi
