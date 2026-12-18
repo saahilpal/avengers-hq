@@ -219,6 +219,52 @@ class Step1ContractTests(unittest.TestCase):
             self.assertFalse(ok_hl)
             self.assertIn("PATH_DENIED", msg_hl)
 
+            # Hostile v3 regressions: env wrapper, open('.env'), plural keys, git mv rename
+            for payload in (
+                {
+                    "tool_input": {
+                        "command": "python3 -c 'print(open(\".env\").read())'"
+                    }
+                },
+                {"tool_input": {"command": "env git -C /tmp push -f"}},
+                {"tool_input": {"command": "sed -i '' 's/1/2/' tests/test_app.py"}},
+                {"tool_input": {"file_paths": ["/etc/passwd"]}},
+            ):
+                ok, _ = check_pre_tool_use(payload, wt, ["tests/test_app.py"])
+                self.assertFalse(ok, f"Expected denial for {payload}")
+
+    def test_rename_protected_test_and_atomic_spend_and_resume_guards(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+
+        from workrig.blackboard import add_run_spend, create_run
+        from workrig.parallel import resume_paused_run
+        from workrig.policy_hook import check_post_turn_diff_gate
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            _init_repo(repo)
+            subprocess.run(
+                ["git", "mv", "tests/test_app.py", "evil.py"],
+                cwd=repo,
+                check=True,
+                capture_output=True,
+            )
+            ok_gate, msg_gate, _ = check_post_turn_diff_gate(
+                repo, ["tests/test_app.py"]
+            )
+            self.assertFalse(ok_gate)
+            self.assertIn("HARD_DENY", msg_gate)
+
+            create_run(repo, "wr-race", "race", "auto", "seatbelt", "HEAD")
+            with ThreadPoolExecutor(max_workers=4) as ex:
+                list(ex.map(lambda _: add_run_spend(repo, "wr-race", 0.02), range(4)))
+            brief = get_run_briefing(repo, "wr-race")
+            self.assertAlmostEqual(brief["run"]["spend_usd"], 0.08, places=4)
+
+            res_empty = resume_paused_run(repo, "wr-race", "rcpt-none")
+            self.assertEqual(res_empty["status"], "FAILED")
+            self.assertIn("NOT_PAUSED", res_empty["reason"])
+
 
 if __name__ == "__main__":
     unittest.main()

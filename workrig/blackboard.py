@@ -104,14 +104,38 @@ def create_run(
         )
 
 
+_RUN_COLUMNS = {
+    "goal",
+    "mode",
+    "sandbox",
+    "status",
+    "pre_ref",
+    "pgid",
+    "spend_usd",
+    "next_decision",
+}
+
+
 def update_run(repo_root: Path, run_id: str, **fields: Any) -> None:
     if not fields:
         return
+    unknown = set(fields) - _RUN_COLUMNS
+    if unknown:
+        raise ValueError(f"Invalid run columns: {sorted(unknown)}")
     fields["updated_at"] = int(time.time())
     cols = ", ".join(f"{k} = ?" for k in fields)
     vals = [*fields.values(), run_id]
     with closing(connect(repo_root)) as conn, conn:
         conn.execute(f"UPDATE runs SET {cols} WHERE run_id = ?", vals)
+
+
+def add_run_spend(repo_root: Path, run_id: str, delta_usd: float) -> None:
+    """Atomically increment spend_usd to prevent concurrent parallel write races."""
+    with closing(connect(repo_root)) as conn, conn:
+        conn.execute(
+            "UPDATE runs SET spend_usd = COALESCE(spend_usd, 0.0) + ?, updated_at = ? WHERE run_id = ?",
+            (delta_usd, int(time.time()), run_id),
+        )
 
 
 def upsert_subtask(

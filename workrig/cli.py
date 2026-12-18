@@ -254,12 +254,12 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(res, indent=2))
         return 0 if res.get("status") == "PASSED" else 1
     if ns.cmd == "parallel":
-        res = orchestrate_parallel(
-            root,
-            json.loads(Path(ns.spec_json).read_text(encoding="utf-8")),
-            sandbox=ns.sandbox,
-            cli=ns.cli,
-        )
+        try:
+            specs = json.loads(Path(ns.spec_json).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            print(json.dumps({"error": str(exc)}), file=sys.stderr)
+            return 1
+        res = orchestrate_parallel(root, specs, sandbox=ns.sandbox, cli=ns.cli)
         print(json.dumps(res, indent=2))
         return 0 if res.get("status") == "PASSED" else 1
     if ns.cmd == "lessons":
@@ -273,6 +273,8 @@ def main(argv: list[str] | None = None) -> int:
             cli=ns.cli, category=ns.category, limit=ns.limit, dry_run=ns.dry_run
         )
         print(json.dumps(res, indent=2))
+        if res.get("total", 0) == 0:
+            return 1
         return (
             0
             if res.get("dry_run") or res.get("passed", 0) == res.get("total", 0)

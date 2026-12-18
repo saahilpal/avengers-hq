@@ -246,16 +246,22 @@ def _execute_run(
         return {"run_id": run_id, "status": "FAILED", "reason": "NO_CLI"}
     shadow_snapshot(wt_dir, run_id, turn=1)
     if "ESCALATE_BROKEN_TEST" in last.stdout:
+        rid = issue_pause_receipt(repo_root, "post_turn_gate", {"run_id": run_id})
         update_run(
             repo_root,
             run_id,
             status="PAUSED",
-            next_decision="Review broken test escalation.",
+            next_decision=f"Review broken test escalation | approve: workrig resume {run_id} --receipt {rid}",
         )
         upsert_subtask(
             repo_root, subtask_id, run_id, last.tier, last.cli, "ESCALATED", str(wt_dir)
         )
-        return {"run_id": run_id, "status": "PAUSED", "reason": "ESCALATE_BROKEN_TEST"}
+        return {
+            "run_id": run_id,
+            "status": "PAUSED",
+            "reason": "ESCALATE_BROKEN_TEST",
+            "receipt_id": rid,
+        }
     ok_gate, gate_msg, metrics = check_post_turn_diff_gate(
         wt_dir, prot, load_policy(repo_root), approved_receipt=approved_receipt
     )

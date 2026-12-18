@@ -11,7 +11,7 @@ ruff check workrig tests
 
 if command -v mypy >/dev/null 2>&1; then
   echo "[gate] Running mypy..."
-  mypy workrig --ignore-missing-imports
+  mypy workrig --ignore-missing-imports --cache-dir /tmp/workrig_mypy_cache
 fi
 
 echo "[gate] Checking file (<=400 LOC) and function (<=50 LOC) size limits..."

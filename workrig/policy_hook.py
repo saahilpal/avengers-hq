@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
 import secrets
 import sys
 import tomllib
-import uuid
-from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any
 
+from .receipts import (  # noqa: F401
+    CircuitBreaker,
+    consume_pause_receipt,
+    issue_pause_receipt,
+)
 from .worktree import git
 
 WORKRIG_HOME = Path(__file__).resolve().parent.parent
@@ -106,7 +108,9 @@ def wrap_untrusted(label: str, text: str) -> str:
     )
 
 
-def _check_command_policy(cmd: str, auto: dict[str, Any]) -> tuple[bool, str]:
+def _check_command_policy(
+    cmd: str, auto: dict[str, Any], protected_tests: tuple[str, ...] | list[str] = ()
+) -> tuple[bool, str]:
     import shlex
 
     norm_cmd = re.sub(r"\s+", " ", cmd).strip()
@@ -118,17 +122,22 @@ def _check_command_policy(cmd: str, auto: dict[str, Any]) -> tuple[bool, str]:
         norm_cmd,
     ):
         return False, "hard-denied pipe-to-interpreter"
+    if re.search(
+        r"(?:^|[\s/'\"])(?:\.env(?:\.|[\s'\"]|$)|\.ssh/|\.aws/|\.git-credentials)",
+        norm_cmd,
+    ):
+        return False, "hard-denied credential access in command"
+    for ptest in protected_tests:
+        if ptest in norm_cmd:
+            return False, f"protected pre-existing test file in command: {ptest}"
     try:
         tokens = shlex.split(norm_cmd)
     except ValueError:
         tokens = norm_cmd.split()
-    for tok in tokens:
-        t_exp = os.path.expanduser(tok).replace("\\", "/")
-        if re.search(
-            r"(?:^|/)(?:\.env(?:\.|$)|\.ssh(?:/|$)|\.aws(?:/|$)|\.git-credentials$)",
-            t_exp,
-        ):
-            return False, f"hard-denied credential access in command: {tok}"
+    while tokens and os.path.basename(tokens[0]) in {"env", "command", "nohup", "nice"}:
+        tokens = tokens[1:]
+        while tokens and "=" in tokens[0] and not tokens[0].startswith("-"):
+            tokens = tokens[1:]
     if tokens and os.path.basename(tokens[0]) == "git":
         tset = set(tokens[1:])
         if (
@@ -141,27 +150,8 @@ def _check_command_policy(cmd: str, auto: dict[str, Any]) -> tuple[bool, str]:
     return True, "ok"
 
 
-def check_pre_tool_use(
-    payload: dict[str, Any],
-    worktree_root: Path,
-    protected_tests: list[str],
-    policy: dict[str, Any] | None = None,
-) -> tuple[bool, str]:
-    """Return (allowed, reason). Denials map to exit code 2 in Claude PreToolUse."""
-    pol = policy or load_policy()
-    auto = pol.get("autonomy", {})
-    ti = payload.get("tool_input")
-    if not isinstance(ti, dict):
-        return False, "missing tool_input (fail-closed)"
-
-    cmd = ti.get("command") or ti.get("cmd") or ""
-    if isinstance(cmd, str) and cmd:
-        ok_cmd, msg_cmd = _check_command_policy(cmd, auto)
-        if not ok_cmd:
-            return False, msg_cmd
-
-    root_real = worktree_root.resolve()
-    for key in (
+def _iter_input_paths(ti: dict[str, Any]) -> list[str]:
+    keys = (
         "path",
         "file_path",
         "notebook_path",
@@ -170,34 +160,61 @@ def check_pre_tool_use(
         "src",
         "filename",
         "file",
-    ):
-        target = ti.get(key)
-        if not isinstance(target, str) or not target:
-            continue
+        "paths",
+        "file_paths",
+        "files",
+    )
+    out: list[str] = []
+    for k in keys:
+        v = ti.get(k)
+        if isinstance(v, str) and v:
+            out.append(v)
+        elif isinstance(v, list):
+            out.extend(str(x) for x in v if isinstance(x, str) and x)
+    return out
+
+
+def check_pre_tool_use(
+    payload: dict[str, Any],
+    worktree_root: Path,
+    protected_tests: list[str],
+    policy: dict[str, Any] | None = None,
+) -> tuple[bool, str]:
+    """Return (allowed, reason). Denials map to exit code 2 in Claude PreToolUse."""
+    pol = policy or load_policy()
+    auto, ti = pol.get("autonomy", {}), payload.get("tool_input")
+    if not isinstance(ti, dict):
+        return False, "missing tool_input (fail-closed)"
+    cmd = ti.get("command") or ti.get("cmd") or ""
+    if isinstance(cmd, str) and cmd:
+        ok_cmd, msg_cmd = _check_command_policy(cmd, auto, protected_tests)
+        if not ok_cmd:
+            return False, msg_cmd
+    root_real = worktree_root.resolve()
+    deny_pats = [
+        os.path.expanduser(p).replace("\\", "/")
+        for p in auto.get("hard_deny_paths", [])
+    ]
+    for target in _iter_input_paths(ti):
         norm = os.path.expanduser(target).replace("\\", "/")
-        cand = Path(norm) if os.path.isabs(norm) else (root_real / norm)
-        real_t = cand.resolve()
+        real_t = (Path(norm) if os.path.isabs(norm) else (root_real / norm)).resolve()
         real_s = str(real_t).replace("\\", "/")
-        for pat in auto.get("hard_deny_paths", []):
-            exp_pat = os.path.expanduser(pat).replace("\\", "/")
-            if any(
-                fnmatch(c, exp_pat) or fnmatch(c, f"{exp_pat}/*")
-                for c in (norm, os.path.basename(norm), real_s)
-            ):
-                return False, f"hard-denied path: {target}"
+        if any(
+            fnmatch(c, pat) or fnmatch(c, f"{pat}/*")
+            for pat in deny_pats
+            for c in (norm, os.path.basename(norm), real_s)
+        ):
+            return False, f"hard-denied path: {target}"
         if os.path.commonpath([str(root_real), str(real_t)]) != str(root_real):
             return False, f"path escape outside worktree: {target}"
         rel = str(real_t.relative_to(root_real)).replace("\\", "/")
-        for pat in auto.get("hard_deny_paths", []):
-            exp_pat = os.path.expanduser(pat).replace("\\", "/")
-            if fnmatch(rel, exp_pat):
-                return False, f"hard-denied path: {target}"
+        if any(fnmatch(rel, pat) for pat in deny_pats):
+            return False, f"hard-denied path: {target}"
         if rel in set(protected_tests):
             return (
                 False,
                 f"protected pre-existing test file: {rel} (use escalate_broken_test)",
             )
-
     return True, "ok"
 
 
@@ -241,18 +258,27 @@ def check_post_turn_diff_gate(
     for line in st:
         if len(line) < 4:
             continue
-        code, rel = line[:2], line[3:].strip().strip('"')
-        if rel in internal_files:
+        code, raw_rel = line[:2], line[3:].strip().strip('"')
+        rels = (
+            [p.strip().strip('"') for p in raw_rel.split(" -> ")]
+            if "R" in code and " -> " in raw_rel
+            else [raw_rel]
+        )
+        rel = rels[-1]
+        if all(r in internal_files for r in rels):
             continue
         changed_files.append(rel)
         if code == "??":
             untracked_files.append(rel)
-        if rel in set(protected_tests) and ("M" in code or "D" in code or "R" in code):
-            return (
-                False,
-                f"HARD_DENY: modified/deleted pre-existing test {rel}",
-                {"files": changed_files},
-            )
+        for chk in rels:
+            if chk in set(protected_tests) and (
+                "M" in code or "D" in code or "R" in code
+            ):
+                return (
+                    False,
+                    f"HARD_DENY: modified/deleted pre-existing test {chk}",
+                    {"files": changed_files},
+                )
         if os.path.basename(rel) in lockfiles and (
             "A" in code or "?" in code or "M" in code
         ):
@@ -290,72 +316,6 @@ def check_post_turn_diff_gate(
     if loc_delta > max_loc and not approved_receipt:
         return False, f"PAUSE_BEFORE: loc_delta {loc_delta} > {max_loc}", metrics
     return True, "ok", metrics
-
-
-@dataclass
-class CircuitBreaker:
-    """Deterministic loop & denial breaker (3 identical=nudge, 6=stop, 3 consec/20 total denials=halt)."""
-
-    nudge_at: int = 3
-    stop_at: int = 6
-    consec_denial_halt: int = 3
-    total_denial_halt: int = 20
-    call_counts: dict[str, int] = field(default_factory=dict)
-    consec_denials: int = 0
-    total_denials: int = 0
-
-    def record_call(self, tool: str, args: dict[str, Any]) -> str:
-        fp = hashlib.sha256(
-            f"{tool}:{json.dumps(args, sort_keys=True)}".encode()
-        ).hexdigest()[:16]
-        self.call_counts[fp] = self.call_counts.get(fp, 0) + 1
-        cnt = self.call_counts[fp]
-        if cnt >= self.stop_at:
-            return "STOP"
-        if cnt >= self.nudge_at:
-            return "NUDGE"
-        return "OK"
-
-    def record_denial(self, allowed: bool) -> bool:
-        if allowed:
-            self.consec_denials = 0
-            return False
-        self.consec_denials += 1
-        self.total_denials += 1
-        return (
-            self.consec_denials >= self.consec_denial_halt
-            or self.total_denials >= self.total_denial_halt
-        )
-
-
-def _receipt_binding(tool: str, args: dict[str, Any]) -> str:
-    return hashlib.sha256(
-        f"{tool}:{json.dumps(args, sort_keys=True)}".encode()
-    ).hexdigest()
-
-
-def issue_pause_receipt(repo_root: Path, tool: str, args: dict[str, Any]) -> str:
-    rid = f"rcpt-{uuid.uuid4().hex[:8]}"
-    rdir = repo_root / ".workrig" / "receipts"
-    rdir.mkdir(parents=True, exist_ok=True)
-    (rdir / f"{rid}.json").write_text(
-        json.dumps({"receipt_id": rid, "binding": _receipt_binding(tool, args)}),
-        encoding="utf-8",
-    )
-    return rid
-
-
-def consume_pause_receipt(
-    repo_root: Path, receipt_id: str, tool: str, args: dict[str, Any]
-) -> bool:
-    p = repo_root / ".workrig" / "receipts" / f"{receipt_id}.json"
-    if not p.is_file():
-        return False
-    data = json.loads(p.read_text(encoding="utf-8"))
-    ok = data.get("binding") == _receipt_binding(tool, args)
-    if ok:
-        p.unlink(missing_ok=True)
-    return ok
 
 
 def pre_tool_use_main() -> int:

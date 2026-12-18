@@ -259,6 +259,14 @@ def resume_paused_run(repo_root: Path, run_id: str, receipt_id: str) -> dict[str
     brief = get_run_briefing(repo_root, run_id)
     if not brief:
         return {"run_id": run_id, "status": "FAILED", "reason": "UNKNOWN_RUN"}
+    if brief["run"]["status"] != "PAUSED":
+        return {
+            "run_id": run_id,
+            "status": "FAILED",
+            "reason": f"NOT_PAUSED: {brief['run']['status']}",
+        }
+    if not brief["subtasks"]:
+        return {"run_id": run_id, "status": "FAILED", "reason": "NO_SUBTASKS"}
     if not consume_pause_receipt(
         repo_root, receipt_id, "post_turn_gate", {"run_id": run_id}
     ):
@@ -269,7 +277,14 @@ def resume_paused_run(repo_root: Path, run_id: str, receipt_id: str) -> dict[str
         }
     sub = brief["subtasks"][-1]
     wt_dir = Path(sub["worktree_path"])
-    protected = snapshot_protected_tests(wt_dir, load_policy(repo_root))
+    pf = wt_dir / ".workrig-protected-tests.json"
+    import json as _json
+
+    protected = (
+        _json.loads(pf.read_text(encoding="utf-8"))
+        if pf.is_file()
+        else snapshot_protected_tests(wt_dir, load_policy(repo_root))
+    )
     ok_gate, gate_msg, _ = check_post_turn_diff_gate(
         wt_dir,
         protected,

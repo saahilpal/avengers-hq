@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .blackboard import (
+    add_run_spend,
     append_event,
     get_run_briefing,
     record_scorecard,
@@ -216,9 +217,7 @@ def _record_attempt(
         tokens = int(att.usage.get("total_tokens", tokens))
     rate = 0.0 if cli == "ollama" else float(tcfg.get("usd_per_1k_tokens", 0.005))
     usd = round((tokens / 1000.0) * rate, 6)
-    brief = get_run_briefing(repo_root, run_id)
-    prev_spend = float(brief["run"].get("spend_usd", 0.0)) if brief else 0.0
-    update_run(repo_root, run_id, spend_usd=round(prev_spend + usd, 6))
+    add_run_spend(repo_root, run_id, usd)
     record_scorecard(
         repo_root,
         run_id,

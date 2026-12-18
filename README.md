@@ -40,13 +40,13 @@ The default path is one worker. Parallel mode is opt-in and requires disjoint fi
 ownership. Every model attempt is recorded with an explicit provider-vs-heuristic
 usage source in the local SQLite blackboard.
 
-- **4 CLI Commands:** `run`, `status`, `rollback`, `lessons` ([`bin/workrig`](bin/workrig), [`workrig/cli.py`](workrig/cli.py))
+- **10 CLI Commands:** `run`, `status`, `rollback`, `resume`, `parallel`, `lessons`, `agents`, `doctor`, `eval`, `queue` ([`bin/workrig`](bin/workrig), [`workrig/cli.py`](workrig/cli.py))
 - **Customization Surface:**
   1. [`AGENTS.md`](AGENTS.md) (≤80 lines: commands + invariants only)
   2. [`config/model_routes.toml`](config/model_routes.toml) (tier → CLI, `heavy`/`minimal` mode, timeout/turn cap, reasoning effort)
   3. [`workrig/context_slice.py`](workrig/context_slice.py) (`rg` + `ast-grep` + `ast` → 150–400 line context slices)
   4. [`config/policy.toml`](config/policy.toml) (4-tier autonomy ladder, blast-radius caps, secret-stripping env policy)
-  5. `.workrig/lessons.jsonl` + SQLite FTS5 cache + 3 focused playbooks (`skills/tdd-blueprint`, `skills/debugging`, `skills/review-diff`)
+  5. `.workrig/lessons.jsonl` + SQLite FTS5 cache + up to 3 lazy-loaded playbooks selected from 36 local `skills/*/SKILL.md` files
 - **Deterministic Enforcement:**
   - Native OS sandboxes (`agy --sandbox`, `codex exec -s workspace-write`, Claude `PreToolUse` `exit 2`)
   - CLI-agnostic post-turn git-diff gate (`max_files`, `max_loc_delta`, `>30%` net deletion, new lockfiles, protected pre-existing tests)
