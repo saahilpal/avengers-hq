@@ -161,6 +161,12 @@ def sandboxed_shell(
         and any(f in argv[1:] for f in ("-c", "-e"))
     ):
         raise ToolError("POLICY_DENIED", "inline interpreter eval not allowed")
+    ws_root = workspace.resolve()
+    for arg in argv[1:]:
+        if arg.startswith(("~", "/")) and not Path(
+            os.path.expanduser(arg)
+        ).resolve().is_relative_to(ws_root):
+            raise ToolError("PATH_DENIED", f"external path not allowed in shell: {arg}")
     env = {
         k: os.environ[k]
         for k in ("PATH", "LANG", "LC_ALL", "TMPDIR")
