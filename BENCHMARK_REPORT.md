@@ -29,6 +29,16 @@ changed file, and fresh Ruff/unittest verification. A full 15-task after run is
 deferred until the typed-tool and role changes are integrated into the CLI path; the
 baseline numbers above remain the comparison anchor.
 
+## Conductor validation status
+
+The first 10-task Conductor attempt is invalidated, not counted as an after score:
+all calls used a configured `gemini-4-hydrogen-low` model with incompatible medium or
+high effort and failed before inference. The adapter now normalizes low-model effort,
+uses `accept-edits`/`--no-server` in the sandbox, records redacted attempt diagnostics,
+and rejects zero-line diffs. A subsequent direct low-model call reached the model but
+exceeded the bounded 45-second probe without output; the provider/account state is
+therefore blocked for a valid 10-task after benchmark. No false success is reported.
+
 ## Synthetic before/after comparison
 
 The following controlled comparison remains useful for isolating local harness

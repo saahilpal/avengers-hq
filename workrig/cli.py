@@ -9,8 +9,11 @@ from pathlib import Path
 
 from .agents import get_agent, load_agents
 from .blackboard import get_run_briefing, list_events
+from .conductor import run_as_conductor
 from .lessons import add_lesson, load_lessons, promote_lesson, prune_lessons
-from .orchestrator import orchestrate_parallel, orchestrate_run, resume_paused_run
+from .orchestrator import orchestrate_parallel, resume_paused_run
+from .panel import serve_panel
+from .setup_pack import install as install_setup
 from .worktree import git, rollback_run
 
 
@@ -69,6 +72,7 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Disable internet access for this sub-agent run",
     )
+    p_run.add_argument("--json", action="store_true", help="Print the internal result instead of the Conductor reply")
 
     p_st = sub.add_parser("status", help="Print 60-second briefing")
     p_st.add_argument("run_id", nargs="?", default=None)
@@ -105,11 +109,18 @@ def main(argv: list[str] | None = None) -> int:
     p_ag.add_argument("action", nargs="?", choices=["list", "info"], default="list")
     p_ag.add_argument("name", nargs="?", default="")
 
+    p_init = sub.add_parser("init", help="Install a versioned personal setup pack")
+    p_init.add_argument("--profile", choices=["minimal", "full", "security"], default="minimal")
+
+    p_panel = sub.add_parser("panel", help="Serve the read-only war-room dashboard")
+    p_panel.add_argument("run_id", nargs="?", default=None)
+    p_panel.add_argument("--port", type=int, default=8765)
+
     ns = ap.parse_args(argv)
     root = _repo_root()
 
     if ns.cmd == "run":
-        res = orchestrate_run(
+        res = run_as_conductor(
             root,
             ns.goal,
             mode=ns.mode,
@@ -120,7 +131,7 @@ def main(argv: list[str] | None = None) -> int:
             agent=ns.agent,
             internet=False if ns.no_internet else None,
         )
-        print(json.dumps(res, indent=2))
+        print(json.dumps(res, indent=2) if ns.json else res["conductor_reply"])
         return 0 if res.get("status") == "PASSED" else 1
 
     if ns.cmd == "status":
@@ -193,6 +204,19 @@ def main(argv: list[str] | None = None) -> int:
                     indent=2,
                 )
             )
+        return 0
+
+    if ns.cmd == "init":
+        target = install_setup(root, ns.profile)
+        print(f"Conductor: installed {ns.profile} setup at {target}")
+        return 0
+
+    if ns.cmd == "panel":
+        brief = get_run_briefing(root, ns.run_id)
+        if not brief:
+            print("Conductor: no run exists yet; run a task first.", file=sys.stderr)
+            return 1
+        serve_panel(root, brief["run"]["run_id"], ns.port)
         return 0
 
     return 1

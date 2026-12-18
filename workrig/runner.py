@@ -127,10 +127,11 @@ def build_cli_command(
             "--effort",
             effort,
             "--mode",
-            "auto",
+            "accept-edits",
+            "--no-server",
         ]
         if sandbox == "seatbelt" and not internet_access:
-            cmd.append("--sandbox")
+            cmd.extend(["--sandbox", "--dangerously-skip-permissions"])
         if model:
             cmd.extend(["--model", model])
         cmd.extend(["-p", prompt])
@@ -243,7 +244,13 @@ def invoke_cli_subprocess(
         )
     except subprocess.TimeoutExpired:
         kill_process_group(proc.pid)
-        out, err = proc.communicate()
+        if proc.poll() is None:
+            proc.kill()
+        try:
+            out, err = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            out, err = proc.communicate()
         return RunAttempt(
             ok=False,
             tier="",
@@ -308,6 +315,8 @@ def run_cascade(
             continue
         effort = str(tcfg.get("effort", "medium"))
         model = detect_cli_model(cli, str(tcfg.get("model", "")), effort=effort)
+        if cli == "agy" and model.endswith("-low"):
+            effort = "low"
         mode = (
             tcfg.get("harness_mode", "heavy")
             if mode_override == "auto"

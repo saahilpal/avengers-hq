@@ -12,6 +12,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from .acceptance import accepts
 from .agents import (
     render_agent_preamble,
     select_agent,
@@ -424,6 +425,10 @@ def orchestrate_run(
 
     # R=1 cross-model diff-only review on --review or high-risk diffs
     diff_txt = _collect_full_diff(wt_dir)
+    acceptance_ok = accepts(goal, diff_txt, metrics["loc_delta"])
+    if not acceptance_ok:
+        v_ok = False
+        v_out += "\n[Acceptance Rejected: no goal-matching non-empty diff]"
     rev_res = {"reviewed": False, "approved": True, "notes": ""}
     if v_ok and (review or metrics["loc_delta"] > 150 or metrics["files"] > 4):
         rev_res = run_cross_model_review(
@@ -444,8 +449,8 @@ def orchestrate_run(
     # a transport/turn warning). Deterministic verification plus a bounded diff is
     # stronger evidence than that exit code; an unchanged or unverified worktree
     # remains failed.
-    model_exit_warning = bool(not last.ok and v_ok and metrics["files"] > 0)
-    final_status = "PASSED" if (v_ok and (last.ok or model_exit_warning)) else "FAILED"
+    model_exit_warning = bool(not last.ok and v_ok and metrics["loc_delta"] > 0)
+    final_status = "PASSED" if (v_ok and acceptance_ok and (last.ok or model_exit_warning)) else "FAILED"
     if final_status == "FAILED":
         add_lesson(
             repo_root,
@@ -483,6 +488,19 @@ def orchestrate_run(
         "metrics": metrics,
         "review": rev_res,
         "model_exit_warning": model_exit_warning,
+        "acceptance_ok": acceptance_ok,
+        "model_attempts": [
+            {
+                "tier": attempt.tier,
+                "cli": attempt.cli,
+                "returncode": attempt.returncode,
+                "ok": attempt.ok,
+                "timed_out": attempt.timed_out,
+                "stderr": attempt.stderr[-800:],
+                "stdout": attempt.stdout[-800:],
+            }
+            for attempt in attempts
+        ],
         "verify": v_out,
     }
 

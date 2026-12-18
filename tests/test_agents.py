@@ -93,6 +93,8 @@ class SpecializedAgentsTests(unittest.TestCase):
             "agy", "hi", sandbox="seatbelt", internet_access=False
         )
         self.assertIn("--sandbox", agy_restricted)
+        self.assertIn("accept-edits", agy_restricted)
+        self.assertIn("--dangerously-skip-permissions", agy_restricted)
         agy_open = build_cli_command(
             "agy", "hi", sandbox="seatbelt", internet_access=True
         )
@@ -124,6 +126,8 @@ class SpecializedAgentsTests(unittest.TestCase):
 
             def fake_runner(**kwargs) -> RunAttempt:
                 captured.append(kwargs["prompt"])
+                worktree = next((tmp / ".worktrees").glob("wr-*-st-01"))
+                (worktree / "security_note.txt").write_text("audit complete\n", encoding="utf-8")
                 return RunAttempt(
                     ok=True,
                     tier=kwargs["tier"],

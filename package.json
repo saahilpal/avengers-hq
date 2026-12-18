@@ -21,6 +21,7 @@
     "bin/workrig",
     "config/",
     "evals/",
+    "agents/",
     "workrig/",
     "skills/"
   ]
