@@ -122,6 +122,14 @@ class OllamaAndCliTests(unittest.TestCase):
 
     def test_eval_suite_and_cli_doctor_queue(self) -> None:
         def fake_runner(**kw: object) -> RunAttempt:
+            import tempfile as _tf
+
+            # Write a real helper file into the active worktree so no-op gate passes
+            for cand in Path(_tf.gettempdir()).glob("tmp*/.worktrees/wr-*-st-01"):
+                if cand.is_dir():
+                    (cand / "helper.py").write_text(
+                        "def mul(a, b):\n    return a * b\n", encoding="utf-8"
+                    )
             return RunAttempt(
                 ok=True,
                 tier="fast",

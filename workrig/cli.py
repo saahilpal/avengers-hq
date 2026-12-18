@@ -159,7 +159,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if ns.cmd == "rollback":
-        res = rollback_run(root, ns.run_id)
+        try:
+            res = rollback_run(root, ns.run_id)
+        except ValueError as exc:
+            print(json.dumps({"error": str(exc)}), file=sys.stderr)
+            return 1
         print(json.dumps(res, indent=2))
         return 0
 

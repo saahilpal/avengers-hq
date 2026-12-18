@@ -124,6 +124,8 @@ class SpecializedAgentsTests(unittest.TestCase):
 
             def fake_runner(**kwargs) -> RunAttempt:
                 captured.append(kwargs["prompt"])
+                wt = next(iter((tmp / ".worktrees").glob("wr-*-st-01")))
+                (wt / "note.txt").write_text("audited\n", encoding="utf-8")
                 return RunAttempt(
                     ok=True,
                     tier=kwargs["tier"],

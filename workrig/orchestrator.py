@@ -52,8 +52,8 @@ STATIC_SYSTEM_PREFIX = (
 
 def _detect_verify_cmd(wt_dir: Path) -> list[str]:
     if (wt_dir / "tests").is_dir():
-        return ["python3", "-m", "unittest", "discover", "-s", "tests"]
-    return ["python3", "-m", "unittest", "discover"]
+        return ["python3", "-B", "-m", "unittest", "discover", "-s", "tests"]
+    return ["python3", "-B", "-m", "unittest", "discover"]
 
 
 def run_deterministic_verify(wt_dir: Path) -> tuple[bool, str]:
@@ -273,6 +273,51 @@ def orchestrate_run(
     pre_ref = create_pre_ref(repo_root, run_id)
     create_run(repo_root, run_id, goal, mode, sandbox, pre_ref)
 
+    try:
+        return _execute_run(
+            repo_root=repo_root,
+            run_id=run_id,
+            subtask_id=subtask_id,
+            goal=goal,
+            mode=mode,
+            sandbox=sandbox,
+            cli=cli,
+            review=review,
+            unattended=unattended,
+            approved_receipt=approved_receipt,
+            runner_override=runner_override,
+            agent=agent,
+            internet=internet,
+        )
+    except Exception as exc:
+        update_run(repo_root, run_id, status="FAILED", next_decision=f"Error: {exc}")
+        append_event(
+            repo_root,
+            run_id,
+            "error",
+            "failed",
+            {"error": str(exc)},
+            subtask_id=subtask_id,
+        )
+        return {"run_id": run_id, "status": "FAILED", "reason": str(exc)}
+
+
+def _execute_run(
+    *,
+    repo_root: Path,
+    run_id: str,
+    subtask_id: str,
+    goal: str,
+    mode: str,
+    sandbox: str,
+    cli: str,
+    review: bool,
+    unattended: bool,
+    approved_receipt: dict[str, Any] | None,
+    runner_override: Any,
+    agent: str,
+    internet: bool | None,
+) -> dict[str, Any]:
     chosen_agent = select_agent(repo_root, goal, explicit=agent)
     net_enabled = chosen_agent.internet_access if internet is None else internet
     agent_preamble = render_agent_preamble(chosen_agent, internet_enabled=net_enabled)
@@ -468,14 +513,26 @@ def orchestrate_run(
     # stronger evidence than that exit code; an unchanged or unverified worktree
     # remains failed.
     model_exit_warning = bool(not last.ok and v_ok and metrics["files"] > 0)
-    final_status = "PASSED" if (v_ok and (last.ok or model_exit_warning)) else "FAILED"
+    internal = {
+        ".workrig-protected-tests.json",
+        ".worktree-port",
+        ".workrig-claude-settings.json",
+    }
+    changed_files = [
+        ln[3:].strip().strip('"')
+        for ln in git(wt_dir, "status", "--porcelain").stdout.splitlines()
+        if ln.strip()
+        and ln[3:].strip().strip('"') not in internal
+        and "__pycache__" not in ln
+        and ".pytest_cache" not in ln
+    ]
+    if not changed_files:
+        final_status = "NO_CHANGE"
+    else:
+        final_status = "PASSED" if (v_ok and (last.ok or model_exit_warning)) else "FAILED"
     exec_contract = {
         "status": "passed" if final_status == "PASSED" else "blocked",
-        "files_changed": [
-            ln[3:].strip()
-            for ln in git(wt_dir, "status", "--porcelain").stdout.splitlines()
-            if ln.strip()
-        ],
+        "files_changed": changed_files,
     }
     validate_handoff("executor", exec_contract)
     append_event(
