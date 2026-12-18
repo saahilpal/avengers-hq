@@ -152,21 +152,14 @@ def sandboxed_shell(
         raise ToolError("INVALID_INPUT", str(exc)) from exc
     if not argv:
         raise ToolError("INVALID_INPUT", "empty command")
+    from .policy_hook import _check_command_policy
+
+    ok_cmd, msg_cmd = _check_command_policy(command, {"hard_deny_cmds": deny_cmds})
+    if not ok_cmd:
+        raise ToolError("POLICY_DENIED", msg_cmd)
     exe = os.path.basename(argv[0])
     if exe in {"env", "sh", "bash", "zsh", "dash", "ksh", "command", "nohup", "nice"}:
         raise ToolError("POLICY_DENIED", f"wrapper/shell binary not allowed: {exe}")
-    if (
-        len(argv) >= 2
-        and exe.startswith(("python", "perl", "ruby", "node"))
-        and any(f in argv[1:] for f in ("-c", "-e"))
-    ):
-        raise ToolError("POLICY_DENIED", "inline interpreter eval not allowed")
-    ws_root = workspace.resolve()
-    for arg in argv[1:]:
-        if arg.startswith(("~", "/")) and not Path(
-            os.path.expanduser(arg)
-        ).resolve().is_relative_to(ws_root):
-            raise ToolError("PATH_DENIED", f"external path not allowed in shell: {arg}")
     env = {
         k: os.environ[k]
         for k in ("PATH", "LANG", "LC_ALL", "TMPDIR")

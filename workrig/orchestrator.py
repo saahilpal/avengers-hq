@@ -1,4 +1,4 @@
-"""Core single-run orchestration (<220 LOC): deterministic blueprint + cascade + post-turn gate + R=1 review."""
+"""Core single-run orchestration (<400 LOC): deterministic blueprint + cascade + post-turn gate + R=1 review."""
 
 from __future__ import annotations
 

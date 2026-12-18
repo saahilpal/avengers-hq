@@ -33,8 +33,12 @@ def _check_git_cmd(tokens: list[str], norm_cmd: str) -> tuple[bool, str]:
             return False, f"hard-denied git -C outside worktree: {tokens[i + 1]}"
         if tok.startswith("-C") and len(tok) > 2 and tok[2:] not in {".", "./"}:
             return False, f"hard-denied git -C outside worktree: {tok[2:]}"
-        if tok == "--git-dir" or tok.startswith("--git-dir="):
-            return False, f"hard-denied git --git-dir: {tok}"
+        if tok.startswith(("--git-dir", "--work-tree")):
+            return False, f"hard-denied git external dir flag: {tok}"
+        if tok == "-c" and i + 1 < len(tokens) and "!" in tokens[i + 1]:
+            return False, f"hard-denied git shell alias: {tokens[i + 1]}"
+        if tok.startswith("-c") and "!" in tok:
+            return False, f"hard-denied git shell alias: {tok}"
     tset = set(tokens[1:])
     if (
         "--no-verify" in tset
@@ -73,10 +77,13 @@ def _check_single_cmd(
         if len(tokens) >= 2 and tokens[1].startswith(("/", "~")):
             return False, f"hard-denied external script execution: {tokens[1]}"
     if exe.startswith(("python", "perl", "ruby", "node")):
-        if any(f in tokens[1:] for f in ("-c", "-e")):
+        if any(t.startswith(("-c", "-e")) for t in tokens[1:]):
             return False, "hard-denied inline interpreter eval"
         if any(t.startswith(("/", "~")) for t in tokens[1:] if not t.startswith("-")):
             return False, f"hard-denied external script execution: {seg}"
+    for tok in tokens[1:]:
+        if tok.startswith(("/", "~")) or ".." in tok.split("/"):
+            return False, f"hard-denied external/traversal path in command: {tok}"
     if (
         exe == "rm"
         and any("r" in t and t.startswith("-") for t in tokens[1:])
@@ -99,8 +106,8 @@ def _check_command_policy(
     cmd: str, auto: dict[str, Any], protected_tests: tuple[str, ...] | list[str] = ()
 ) -> tuple[bool, str]:
     norm_cmd = re.sub(r"\s+", " ", cmd).strip()
-    if "$(" in norm_cmd or "`" in norm_cmd:
-        return False, "hard-denied subshell expansion"
+    if "$" in norm_cmd or "`" in norm_cmd:
+        return False, "hard-denied variable/subshell expansion"
     for bad in auto.get("hard_deny_cmds", []):
         if bad in norm_cmd:
             return False, f"hard-denied command pattern: {bad}"
@@ -109,9 +116,11 @@ def _check_command_policy(
         norm_cmd,
     ):
         return False, "hard-denied pipe-to-interpreter"
-    if re.search(r"(?:^|[\s/'\"])(?:\.env|\.ssh|\.aws|\.git-credentials)", norm_cmd):
+    if re.search(
+        r"(?:^|[\s/'\"])(?:\.env|\.en\?|\.ssh|\.aws|\.git-credentials)", norm_cmd
+    ):
         return False, "hard-denied credential access in command"
-    for seg in re.split(r"(?:;|&&|\|\||\n)", norm_cmd):
+    for seg in re.split(r"(?:;|&&|\|\||\||&|\n)", norm_cmd):
         seg = seg.strip()
         if seg:
             ok, msg = _check_single_cmd(seg, auto, protected_tests)
@@ -124,13 +133,26 @@ def _iter_input_paths(obj: Any) -> list[str]:
     out: list[str] = []
     if isinstance(obj, dict):
         for k, v in obj.items():
+            if k in {
+                "command",
+                "cmd",
+                "content",
+                "replacement",
+                "new_string",
+                "old_string",
+            }:
+                continue
             if isinstance(v, (dict, list)):
                 out.extend(_iter_input_paths(v))
             elif (
                 isinstance(v, str)
                 and v
-                and any(
-                    tag in k.lower() for tag in ("path", "file", "dir", "dest", "src")
+                and (
+                    any(
+                        tag in k.lower()
+                        for tag in ("path", "file", "dir", "dest", "src", "target")
+                    )
+                    or v.startswith(("/", "~", "../", ".env", ".workrig"))
                 )
             ):
                 out.append(v)
