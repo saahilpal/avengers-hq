@@ -84,7 +84,7 @@ class Step1ContractTests(unittest.TestCase):
     def test_tool_timeout_returns_structured_error(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             reg = default_registry(Path(td), {"read", "write"})
-            res = reg.call("shell", {"command": "python3 -c 'print(123)'"})
+            res = reg.call("shell", {"command": "python3 --version"})
             # Fast command passes; verify ToolError TIMEOUT shape via ToolRegistry
             self.assertTrue(res["ok"])
             reg.register(

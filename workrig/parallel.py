@@ -184,6 +184,9 @@ def _merge_disjoint(
             elif not src_f.exists() and dst_f.exists():
                 dst_f.unlink()
     m_ok, _ = run_deterministic_verify(merged_wt)
+    if m_ok:
+        ok_gate, _, _ = check_post_turn_diff_gate(merged_wt, [], load_policy(repo_root))
+        m_ok = ok_gate
     return ("PASSED" if m_ok else "FAILED"), str(merged_wt)
 
 

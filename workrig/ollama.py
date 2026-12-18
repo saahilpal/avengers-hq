@@ -38,10 +38,9 @@ def list_models(host: str | None = None, timeout_s: float = 3.0) -> list[str]:
 def pick_default_model(models: list[str], effort: str = "medium") -> str:
     if not models:
         return ""
-    if effort == "high":
-        for m in models:
-            if any(tag in m.lower() for tag in ("9b", "14b", "32b", "70b")):
-                return m
+    for m in models:
+        if any(tag in m.lower() for tag in ("9b", "14b", "32b", "70b")):
+            return m
     return next(
         (m for m in models if "qwen" in m.lower() or "coder" in m.lower()), models[0]
     )
@@ -210,7 +209,7 @@ def run_ollama_agent(
         },
         {"role": "user", "content": prompt},
     ]
-    t0, pt, ct, denials, last_text = time.time(), 0, 0, 0, ""
+    t0, pt, ct, denials, last_text, nudged_write = time.time(), 0, 0, 0, "", False
     call_counts: dict[str, int] = {}
     for _ in range(max(1, max_turns or 8)):
         rem = max(5.0, float(timeout_s) - (time.time() - t0))
@@ -244,6 +243,18 @@ def run_ollama_agent(
             }
         )
         if not tcs:
+            did_write = any(
+                k.startswith(("write_file:", "hashline_edit:")) for k in call_counts
+            )
+            if allow_writes and not did_write and not nudged_write:
+                nudged_write = True
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": "You have not modified any files yet. Call read_file(hashline=true) and write_file or hashline_edit now.",
+                    }
+                )
+                continue
             return {
                 "ok": True,
                 "model": chosen,

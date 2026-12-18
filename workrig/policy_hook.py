@@ -114,6 +114,8 @@ def _check_command_policy(
     import shlex
 
     norm_cmd = re.sub(r"\s+", " ", cmd).strip()
+    if "$(" in norm_cmd or "`" in norm_cmd:
+        return False, "hard-denied subshell expansion"
     for bad in auto.get("hard_deny_cmds", []):
         if bad in norm_cmd:
             return False, f"hard-denied command pattern: {bad}"
@@ -122,10 +124,7 @@ def _check_command_policy(
         norm_cmd,
     ):
         return False, "hard-denied pipe-to-interpreter"
-    if re.search(
-        r"(?:^|[\s/'\"])(?:\.env(?:\.|[\s'\"]|$)|\.ssh(?:/|[\s'\"]|$)|\.aws(?:/|[\s'\"]|$)|\.git-credentials)",
-        norm_cmd,
-    ):
+    if re.search(r"(?:^|[\s/'\"])(?:\.env|\.ssh|\.aws|\.git-credentials)", norm_cmd):
         return False, "hard-denied credential access in command"
     try:
         tokens = shlex.split(norm_cmd)
@@ -138,15 +137,18 @@ def _check_command_policy(
         tokens = tokens[1:]
         while tokens and (tokens[0].startswith("-") or ("=" in tokens[0])):
             tokens = tokens[1:]
-    if (
-        tokens
-        and os.path.basename(tokens[0]) in {"sh", "bash", "zsh", "dash", "ksh"}
-        and "-c" in tokens
-    ):
-        idx = tokens.index("-c")
-        if idx + 1 < len(tokens):
-            return _check_command_policy(tokens[idx + 1], auto, protected_tests)
+    if tokens and os.path.basename(tokens[0]) in {"sh", "bash", "zsh", "dash", "ksh"}:
+        c_idx = next(
+            (i for i, t in enumerate(tokens[1:], 1) if t.startswith("-") and "c" in t),
+            -1,
+        )
+        if c_idx != -1 and c_idx + 1 < len(tokens):
+            return _check_command_policy(tokens[c_idx + 1], auto, protected_tests)
     if tokens and os.path.basename(tokens[0]) == "git":
+        if "-C" in tokens[1:]:
+            ci = tokens.index("-C")
+            if ci + 1 < len(tokens) and tokens[ci + 1] not in {".", "./"}:
+                return False, f"hard-denied git -C outside worktree: {tokens[ci + 1]}"
         tset = set(tokens[1:])
         if (
             "--no-verify" in tset
@@ -264,6 +266,12 @@ def check_post_turn_diff_gate(
         rel = rels[-1]
         if all(r in internal_files for r in rels):
             continue
+        if (wt_dir / rel).is_symlink():
+            return (
+                False,
+                f"HARD_DENY: symlink not allowed ({rel})",
+                {"files": changed_files},
+            )
         changed_files.append(rel)
         if code == "??":
             untracked_files.append(rel)
@@ -276,9 +284,7 @@ def check_post_turn_diff_gate(
                     f"HARD_DENY: modified/deleted pre-existing test {chk}",
                     {"files": changed_files},
                 )
-        if os.path.basename(rel) in lockfiles and (
-            "A" in code or "?" in code or "M" in code
-        ):
+        if os.path.basename(rel) in lockfiles:
             new_lockfiles.append(rel)
 
     loc_delta = _loc_delta(wt_dir, untracked_files)
