@@ -51,18 +51,12 @@ def detect_cli_model(cli: str, configured: str = "", effort: str = "medium") -> 
 
 def write_claude_hook_settings(wt_dir: Path) -> Path:
     sp = wt_dir / ".workrig-claude-settings.json"
+    home = str(Path(__file__).resolve().parent.parent)
+    cmd = f"PYTHONPATH={home} {sys.executable} -m workrig.policy_hook"
     cfg = {
         "hooks": {
             "PreToolUse": [
-                {
-                    "matcher": "*",
-                    "hooks": [
-                        {
-                            "type": "command",
-                            "command": f"{sys.executable} -m workrig.policy_hook",
-                        }
-                    ],
-                }
+                {"matcher": "*", "hooks": [{"type": "command", "command": cmd}]}
             ]
         }
     }
@@ -82,7 +76,7 @@ def build_cli_command(
 ) -> list[str]:
     if cli == "agy":
         cmd = ["agy", "--output-format", "text", "--effort", effort, "--mode", "auto"]
-        if sandbox == "seatbelt" and not internet_access:
+        if sandbox == "seatbelt":
             cmd.append("--sandbox")
         return [*cmd, *(["--model", model] if model else []), "-p", prompt]
     if cli == "codex":

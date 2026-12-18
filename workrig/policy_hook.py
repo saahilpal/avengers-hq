@@ -118,26 +118,34 @@ def _check_command_policy(
         if bad in norm_cmd:
             return False, f"hard-denied command pattern: {bad}"
     if re.search(
-        r"\b(?:curl|wget)\b[^\n]*\|\s*(?:sh|bash|zsh|dash|ksh|python3?|ruby|perl|node)\b",
+        r"\b(?:curl|wget)\b[^\n]*\|\s*(?:\S*/)?(?:sh|bash|zsh|dash|ksh|python3?|ruby|perl|node)\b",
         norm_cmd,
     ):
         return False, "hard-denied pipe-to-interpreter"
     if re.search(
-        r"(?:^|[\s/'\"])(?:\.env(?:\.|[\s'\"]|$)|\.ssh/|\.aws/|\.git-credentials)",
+        r"(?:^|[\s/'\"])(?:\.env(?:\.|[\s'\"]|$)|\.ssh(?:/|[\s'\"]|$)|\.aws(?:/|[\s'\"]|$)|\.git-credentials)",
         norm_cmd,
     ):
         return False, "hard-denied credential access in command"
-    for ptest in protected_tests:
-        if ptest in norm_cmd:
-            return False, f"protected pre-existing test file in command: {ptest}"
     try:
         tokens = shlex.split(norm_cmd)
     except ValueError:
         tokens = norm_cmd.split()
+    for tok in tokens:
+        if any(fnmatch(tok, pt) or pt in tok for pt in protected_tests):
+            return False, f"protected pre-existing test file in command: {tok}"
     while tokens and os.path.basename(tokens[0]) in {"env", "command", "nohup", "nice"}:
         tokens = tokens[1:]
-        while tokens and "=" in tokens[0] and not tokens[0].startswith("-"):
+        while tokens and (tokens[0].startswith("-") or ("=" in tokens[0])):
             tokens = tokens[1:]
+    if (
+        tokens
+        and os.path.basename(tokens[0]) in {"sh", "bash", "zsh", "dash", "ksh"}
+        and "-c" in tokens
+    ):
+        idx = tokens.index("-c")
+        if idx + 1 < len(tokens):
+            return _check_command_policy(tokens[idx + 1], auto, protected_tests)
     if tokens and os.path.basename(tokens[0]) == "git":
         tset = set(tokens[1:])
         if (
@@ -151,22 +159,11 @@ def _check_command_policy(
 
 
 def _iter_input_paths(ti: dict[str, Any]) -> list[str]:
-    keys = (
-        "path",
-        "file_path",
-        "notebook_path",
-        "target_file",
-        "dest",
-        "src",
-        "filename",
-        "file",
-        "paths",
-        "file_paths",
-        "files",
-    )
     out: list[str] = []
-    for k in keys:
-        v = ti.get(k)
+    for k, v in ti.items():
+        kl = k.lower()
+        if not any(tag in kl for tag in ("path", "file", "dir", "dest", "src")):
+            continue
         if isinstance(v, str) and v:
             out.append(v)
         elif isinstance(v, list):
@@ -200,7 +197,7 @@ def check_pre_tool_use(
         real_t = (Path(norm) if os.path.isabs(norm) else (root_real / norm)).resolve()
         real_s = str(real_t).replace("\\", "/")
         if any(
-            fnmatch(c, pat) or fnmatch(c, f"{pat}/*")
+            fnmatch(c, pat) or fnmatch(c, f"{pat}/*") or c == pat.rstrip("/*")
             for pat in deny_pats
             for c in (norm, os.path.basename(norm), real_s)
         ):
@@ -208,7 +205,7 @@ def check_pre_tool_use(
         if os.path.commonpath([str(root_real), str(real_t)]) != str(root_real):
             return False, f"path escape outside worktree: {target}"
         rel = str(real_t.relative_to(root_real)).replace("\\", "/")
-        if any(fnmatch(rel, pat) for pat in deny_pats):
+        if any(fnmatch(rel, pat) or rel == pat.rstrip("/*") for pat in deny_pats):
             return False, f"hard-denied path: {target}"
         if rel in set(protected_tests):
             return (
@@ -246,7 +243,7 @@ def check_post_turn_diff_gate(
     max_del_pct = int(br.get("max_net_delete_pct", 30))
     lockfiles = set(br.get("lockfiles", []))
 
-    st = git(wt_dir, "status", "--porcelain").stdout.splitlines()
+    st = git(wt_dir, "status", "--porcelain", "-uall").stdout.splitlines()
     changed_files: list[str] = []
     new_lockfiles: list[str] = []
     internal_files = {

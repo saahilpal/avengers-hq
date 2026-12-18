@@ -97,7 +97,7 @@ class SpecializedAgentsTests(unittest.TestCase):
         agy_open = build_cli_command(
             "agy", "hi", sandbox="seatbelt", internet_access=True
         )
-        self.assertNotIn("--sandbox", agy_open)
+        self.assertIn("--sandbox", agy_open)
 
         codex_sb = build_cli_command(
             "codex", "hi", sandbox="seatbelt", internet_access=True

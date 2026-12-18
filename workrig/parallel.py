@@ -34,10 +34,14 @@ def _changed_files(wt_dir: Path) -> list[str]:
         if inc_file.is_file()
         else set()
     )
-    internal = {".workrig-protected-tests.json", ".worktree-port"} | inc_set
+    internal = {
+        ".workrig-protected-tests.json",
+        ".worktree-port",
+        ".workrig-claude-settings.json",
+    } | inc_set
     return [
         ln[3:].strip().strip('"')
-        for ln in git(wt_dir, "status", "--porcelain").stdout.splitlines()
+        for ln in git(wt_dir, "status", "--porcelain", "-uall").stdout.splitlines()
         if len(ln) >= 4
         and ln[3:].strip().strip('"') not in internal
         and "__pycache__" not in ln
@@ -73,6 +77,11 @@ def _run_parallel_subtask(
     wt_dir = create_worktree(repo_root, run_id, sid)
     strip_untrusted_repo_configs(wt_dir, load_policy(repo_root))
     protected = snapshot_protected_tests(wt_dir, load_policy(repo_root))
+    import json as _json
+
+    (wt_dir / ".workrig-protected-tests.json").write_text(
+        _json.dumps(protected), encoding="utf-8"
+    )
     file_slice = build_context_slice(
         wt_dir, goal_txt, target_files=spec.get("owned_files")
     )
@@ -206,23 +215,34 @@ def orchestrate_parallel(
         sandbox,
         create_pre_ref(repo_root, run_id),
     )
-    with ThreadPoolExecutor(max_workers=min(4, max(1, len(subtasks)))) as ex:
-        results = list(
-            ex.map(
-                lambda p: _run_parallel_subtask(
-                    repo_root,
-                    run_id,
-                    p[0],
-                    p[1],
-                    mode=mode,
-                    sandbox=sandbox,
-                    cli=cli,
-                    review=review,
-                    runner_override=runner_override,
-                ),
-                enumerate(subtasks),
+    try:
+        with ThreadPoolExecutor(max_workers=min(4, max(1, len(subtasks)))) as ex:
+            results = list(
+                ex.map(
+                    lambda p: _run_parallel_subtask(
+                        repo_root,
+                        run_id,
+                        p[0],
+                        p[1],
+                        mode=mode,
+                        sandbox=sandbox,
+                        cli=cli,
+                        review=review,
+                        runner_override=runner_override,
+                    ),
+                    enumerate(subtasks),
+                )
             )
-        )
+    except Exception as exc:  # noqa: BLE001
+        update_run(repo_root, run_id, status="FAILED", next_decision=f"Error: {exc}")
+        return {
+            "run_id": run_id,
+            "status": "FAILED",
+            "reason": str(exc),
+            "overlap": [],
+            "merged_worktree": "",
+            "subtasks": [],
+        }
     seen, overlap = set(), []
     for r in results:
         for f in r["changed_files"]:
