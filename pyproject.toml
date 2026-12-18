@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "workrig"
+version = "0.2.0"
+description = "Lean deterministic-first multi-agent coding harness"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+workrig = "workrig.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["workrig*"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+incremental = false
+
+[tool.ruff]
+exclude = ["contrib"]

@@ -68,7 +68,7 @@ class OllamaAndCliTests(unittest.TestCase):
             self.assertIn("return a + b", (root / "app.py").read_text(encoding="utf-8"))
 
             shell_block = reg.call("shell", {"command": "echo hi;rm -rf /"})
-            self.assertEqual(shell_block["result"]["error"]["code"], "INVALID_INPUT")
+            self.assertEqual(shell_block["error"]["code"], "INVALID_INPUT")
 
     def test_ollama_agent_loop_with_tool_call_and_usage(self) -> None:
         self.assertEqual(

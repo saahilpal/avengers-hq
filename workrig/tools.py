@@ -142,20 +142,16 @@ def sandboxed_shell(
     deny_cmds: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     if _SHELL_META_RE.search(command):
-        return ToolError(
-            "INVALID_INPUT", "shell metacharacters are not allowed"
-        ).as_dict()
+        raise ToolError("INVALID_INPUT", "shell metacharacters are not allowed")
     norm = re.sub(r"\s+", " ", command).strip()
     if any(d in norm for d in deny_cmds):
-        return ToolError(
-            "POLICY_DENIED", f"command matches deny rule: {norm}"
-        ).as_dict()
+        raise ToolError("POLICY_DENIED", f"command matches deny rule: {norm}")
     try:
         argv = shlex.split(command)
     except ValueError as exc:
-        return ToolError("INVALID_INPUT", str(exc)).as_dict()
+        raise ToolError("INVALID_INPUT", str(exc)) from exc
     if not argv:
-        return ToolError("INVALID_INPUT", "empty command").as_dict()
+        raise ToolError("INVALID_INPUT", "empty command")
     env = {
         k: os.environ[k]
         for k in ("PATH", "LANG", "LC_ALL", "TMPDIR")
@@ -171,17 +167,14 @@ def sandboxed_shell(
             text=True,
             timeout=timeout_s,
         )
-    except subprocess.TimeoutExpired:
-        return ToolError(
+    except subprocess.TimeoutExpired as exc:
+        raise ToolError(
             "TIMEOUT", f"command exceeded {timeout_s}s", retryable=True
-        ).as_dict()
+        ) from exc
     return {
-        "ok": proc.returncode == 0,
-        "result": {
-            "returncode": proc.returncode,
-            "stdout": proc.stdout[-4000:],
-            "stderr": proc.stderr[-4000:],
-        },
+        "returncode": proc.returncode,
+        "stdout": proc.stdout[-4000:],
+        "stderr": proc.stderr[-4000:],
     }
 
 

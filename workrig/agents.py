@@ -7,7 +7,8 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-DEFAULT_AGENTS_PATH = Path(__file__).resolve().parent.parent / "config" / "agents.toml"
+WORKRIG_HOME = Path(__file__).resolve().parent.parent
+DEFAULT_AGENTS_PATH = WORKRIG_HOME / "config" / "agents.toml"
 
 
 @dataclass(frozen=True)
@@ -24,9 +25,14 @@ class SubAgent:
 
 
 def load_agents(repo_root: Path | None = None) -> dict[str, SubAgent]:
+    import os
+
+    trust = os.environ.get("WORKRIG_TRUST_REPO_CONFIG") == "1" or (
+        repo_root is not None and repo_root.resolve() == WORKRIG_HOME.resolve()
+    )
     p = (
         repo_root / "config" / "agents.toml"
-        if repo_root and (repo_root / "config" / "agents.toml").is_file()
+        if trust and repo_root and (repo_root / "config" / "agents.toml").is_file()
         else DEFAULT_AGENTS_PATH
     )
     with p.open("rb") as f:

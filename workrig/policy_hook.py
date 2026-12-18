@@ -17,11 +17,15 @@ from typing import Any
 
 from .worktree import git
 
-DEFAULT_POLICY_PATH = Path(__file__).resolve().parent.parent / "config" / "policy.toml"
+WORKRIG_HOME = Path(__file__).resolve().parent.parent
+DEFAULT_POLICY_PATH = WORKRIG_HOME / "config" / "policy.toml"
 
 
 def load_policy(repo_root: Path | None = None) -> dict[str, Any]:
-    if repo_root and (repo_root / "config" / "policy.toml").is_file():
+    trust = os.environ.get("WORKRIG_TRUST_REPO_CONFIG") == "1" or (
+        repo_root is not None and repo_root.resolve() == WORKRIG_HOME.resolve()
+    )
+    if trust and repo_root and (repo_root / "config" / "policy.toml").is_file():
         p = repo_root / "config" / "policy.toml"
     else:
         p = DEFAULT_POLICY_PATH
@@ -102,6 +106,41 @@ def wrap_untrusted(label: str, text: str) -> str:
     )
 
 
+def _check_command_policy(cmd: str, auto: dict[str, Any]) -> tuple[bool, str]:
+    import shlex
+
+    norm_cmd = re.sub(r"\s+", " ", cmd).strip()
+    for bad in auto.get("hard_deny_cmds", []):
+        if bad in norm_cmd:
+            return False, f"hard-denied command pattern: {bad}"
+    if re.search(
+        r"\b(?:curl|wget)\b[^\n]*\|\s*(?:sh|bash|zsh|dash|ksh|python3?|ruby|perl|node)\b",
+        norm_cmd,
+    ):
+        return False, "hard-denied pipe-to-interpreter"
+    try:
+        tokens = shlex.split(norm_cmd)
+    except ValueError:
+        tokens = norm_cmd.split()
+    for tok in tokens:
+        t_exp = os.path.expanduser(tok).replace("\\", "/")
+        if re.search(
+            r"(?:^|/)(?:\.env(?:\.|$)|\.ssh(?:/|$)|\.aws(?:/|$)|\.git-credentials$)",
+            t_exp,
+        ):
+            return False, f"hard-denied credential access in command: {tok}"
+    if tokens and os.path.basename(tokens[0]) == "git":
+        tset = set(tokens[1:])
+        if (
+            "--no-verify" in tset
+            or ("push" in tset and bool(tset & {"-f", "--force", "--all", "--tags"}))
+            or ("reset" in tset and "--hard" in tset)
+            or ("branch" in tset and "-D" in tset)
+        ):
+            return False, f"hard-denied git command: {norm_cmd}"
+    return True, "ok"
+
+
 def check_pre_tool_use(
     payload: dict[str, Any],
     worktree_root: Path,
@@ -117,31 +156,41 @@ def check_pre_tool_use(
 
     cmd = ti.get("command") or ti.get("cmd") or ""
     if isinstance(cmd, str) and cmd:
-        norm_cmd = re.sub(r"\s+", " ", cmd).strip()
-        for bad in auto.get("hard_deny_cmds", []):
-            if bad in norm_cmd:
-                return False, f"hard-denied command pattern: {bad}"
-        if re.search(
-            r"\b(?:curl|wget)\b[^\n]*\|\s*(?:sh|bash|zsh|dash|ksh)\b", norm_cmd
-        ):
-            return False, "hard-denied pipe-to-shell"
-        if re.search(
-            r"(?:^|\s|/)(?:\.env(?:\.|\s|$)|\.ssh/|\.aws/|\.git-credentials)", norm_cmd
-        ):
-            return False, "hard-denied credential access in command"
+        ok_cmd, msg_cmd = _check_command_policy(cmd, auto)
+        if not ok_cmd:
+            return False, msg_cmd
 
-    target = ti.get("path") or ti.get("file_path") or ti.get("notebook_path") or ""
-    if isinstance(target, str) and target:
+    root_real = worktree_root.resolve()
+    for key in (
+        "path",
+        "file_path",
+        "notebook_path",
+        "target_file",
+        "dest",
+        "src",
+        "filename",
+        "file",
+    ):
+        target = ti.get(key)
+        if not isinstance(target, str) or not target:
+            continue
         norm = os.path.expanduser(target).replace("\\", "/")
-        root_real = worktree_root.resolve()
-        cand = Path(target) if os.path.isabs(target) else (root_real / target)
+        cand = Path(norm) if os.path.isabs(norm) else (root_real / norm)
         real_t = cand.resolve()
+        real_s = str(real_t).replace("\\", "/")
+        for pat in auto.get("hard_deny_paths", []):
+            exp_pat = os.path.expanduser(pat).replace("\\", "/")
+            if any(
+                fnmatch(c, exp_pat) or fnmatch(c, f"{exp_pat}/*")
+                for c in (norm, os.path.basename(norm), real_s)
+            ):
+                return False, f"hard-denied path: {target}"
         if os.path.commonpath([str(root_real), str(real_t)]) != str(root_real):
             return False, f"path escape outside worktree: {target}"
         rel = str(real_t.relative_to(root_real)).replace("\\", "/")
         for pat in auto.get("hard_deny_paths", []):
-            exp_pat = os.path.expanduser(pat)
-            if any(fnmatch(c, exp_pat) for c in (norm, os.path.basename(norm), rel)):
+            exp_pat = os.path.expanduser(pat).replace("\\", "/")
+            if fnmatch(rel, exp_pat):
                 return False, f"hard-denied path: {target}"
         if rel in set(protected_tests):
             return (

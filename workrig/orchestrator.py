@@ -330,7 +330,7 @@ def _execute_run(
         chosen,
         net_ok,
         attempts,
-        last,
+        attempts[-1] if attempts else last,
         v_ok,
         v_out,
         final_metrics,

@@ -43,9 +43,8 @@ __all__ = [
     "write_claude_hook_settings",
 ]
 
-DEFAULT_ROUTES_PATH = (
-    Path(__file__).resolve().parent.parent / "config" / "model_routes.toml"
-)
+WORKRIG_HOME = Path(__file__).resolve().parent.parent
+DEFAULT_ROUTES_PATH = WORKRIG_HOME / "config" / "model_routes.toml"
 
 
 @dataclass
@@ -63,9 +62,16 @@ class RunAttempt:
 
 
 def load_routes(repo_root: Path | None = None) -> dict[str, Any]:
+    import os
+
+    trust = os.environ.get("WORKRIG_TRUST_REPO_CONFIG") == "1" or (
+        repo_root is not None and repo_root.resolve() == WORKRIG_HOME.resolve()
+    )
     p = (
         repo_root / "config" / "model_routes.toml"
-        if repo_root and (repo_root / "config" / "model_routes.toml").is_file()
+        if trust
+        and repo_root
+        and (repo_root / "config" / "model_routes.toml").is_file()
         else DEFAULT_ROUTES_PATH
     )
     with p.open("rb") as f:

@@ -151,8 +151,12 @@ class SpecializedAgentsTests(unittest.TestCase):
             self.assertIn("Internet Access: RESTRICTED", captured[0])
 
     def test_5_cli_agents_and_parallel_routing(self) -> None:
-        self.assertEqual(cli_main(["agents", "list"]), 0)
-        self.assertEqual(cli_main(["agents", "info", "ai_ml"]), 0)
+        import io
+        from contextlib import redirect_stdout
+
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(cli_main(["agents", "list"]), 0)
+            self.assertEqual(cli_main(["agents", "info", "ai_ml"]), 0)
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
             _init_repo(tmp)

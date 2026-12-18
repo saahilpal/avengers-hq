@@ -167,6 +167,8 @@ def _merge_disjoint(
         src_wt = Path(r["worktree"])
         for rel in r["changed_files"]:
             src_f, dst_f = src_wt / rel, merged_wt / rel
+            if src_f.is_symlink():
+                raise RuntimeError(f"SYMLINK_DENIED: {rel}")
             if src_f.is_file():
                 dst_f.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src_f, dst_f)
@@ -186,6 +188,15 @@ def orchestrate_parallel(
     runner_override: Any = None,
 ) -> dict[str, Any]:
     """Run truly independent subtasks in isolated worktrees with disjoint owned_files enforcement."""
+    if not subtasks:
+        return {
+            "run_id": "",
+            "status": "FAILED",
+            "reason": "NO_SUBTASKS",
+            "overlap": [],
+            "merged_worktree": "",
+            "subtasks": [],
+        }
     run_id = f"wr-{uuid.uuid4().hex[:8]}"
     create_run(
         repo_root,
