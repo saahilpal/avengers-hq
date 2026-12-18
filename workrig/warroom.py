@@ -48,44 +48,106 @@ class WarRoom:
         artifact_id = f"artifact-{uuid.uuid4().hex[:10]}"
         value = body if isinstance(body, str) else json.dumps(body, sort_keys=True)
         with closing(connect(self.root)) as conn, conn:
-            conn.execute("INSERT INTO artifacts VALUES (?, ?, ?, ?, ?, ?)", (artifact_id, self.run_id, kind, producer, value, time.time()))
+            conn.execute(
+                "INSERT INTO artifacts VALUES (?, ?, ?, ?, ?, ?)",
+                (artifact_id, self.run_id, kind, producer, value, time.time()),
+            )
         return artifact_id
 
-    def handoff(self, sender: str, receiver: str, goal: str, artifacts: list[str], open_questions: list[str], acceptance: str, budget_left: str) -> str:
+    def handoff(
+        self,
+        sender: str,
+        receiver: str,
+        goal: str,
+        artifacts: list[str],
+        open_questions: list[str],
+        acceptance: str,
+        budget_left: str,
+    ) -> str:
         handoff_id = f"handoff-{uuid.uuid4().hex[:10]}"
         with closing(connect(self.root)) as conn, conn:
-            conn.execute("INSERT INTO handoffs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)", (handoff_id, self.run_id, sender, receiver, goal, json.dumps(artifacts), json.dumps(open_questions), acceptance, budget_left, time.time()))
+            conn.execute(
+                "INSERT INTO handoffs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)",
+                (
+                    handoff_id,
+                    self.run_id,
+                    sender,
+                    receiver,
+                    goal,
+                    json.dumps(artifacts),
+                    json.dumps(open_questions),
+                    acceptance,
+                    budget_left,
+                    time.time(),
+                ),
+            )
         return handoff_id
 
-    def decision(self, actor: str, question: str, choice: str, evidence: dict[str, Any] | str) -> str:
+    def decision(
+        self, actor: str, question: str, choice: str, evidence: dict[str, Any] | str
+    ) -> str:
         decision_id = f"decision-{uuid.uuid4().hex[:10]}"
-        value = evidence if isinstance(evidence, str) else json.dumps(evidence, sort_keys=True)
+        value = (
+            evidence
+            if isinstance(evidence, str)
+            else json.dumps(evidence, sort_keys=True)
+        )
         with closing(connect(self.root)) as conn, conn:
-            conn.execute("INSERT INTO decisions VALUES (?, ?, ?, ?, ?, ?, ?)", (decision_id, self.run_id, actor, question, choice, value, time.time()))
+            conn.execute(
+                "INSERT INTO decisions VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (decision_id, self.run_id, actor, question, choice, value, time.time()),
+            )
         return decision_id
 
-    def message(self, sender: str, recipient: str, kind: str, body: dict[str, Any] | str) -> str:
+    def message(
+        self, sender: str, recipient: str, kind: str, body: dict[str, Any] | str
+    ) -> str:
         message_id = f"message-{uuid.uuid4().hex[:10]}"
         value = body if isinstance(body, str) else json.dumps(body, sort_keys=True)
         with closing(connect(self.root)) as conn, conn:
-            conn.execute("INSERT INTO agent_messages VALUES (?, ?, ?, ?, ?, ?, ?)", (message_id, self.run_id, sender, recipient, kind, value, time.time()))
+            conn.execute(
+                "INSERT INTO agent_messages VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (message_id, self.run_id, sender, recipient, kind, value, time.time()),
+            )
         return message_id
 
     def approval(self, action: str, reason: str, status: str = "pending") -> str:
         approval_id = f"approval-{uuid.uuid4().hex[:10]}"
         with closing(connect(self.root)) as conn, conn:
-            conn.execute("INSERT INTO approvals VALUES (?, ?, ?, ?, ?, ?)", (approval_id, self.run_id, action, reason, status, time.time()))
+            conn.execute(
+                "INSERT INTO approvals VALUES (?, ?, ?, ?, ?, ?)",
+                (approval_id, self.run_id, action, reason, status, time.time()),
+            )
         return approval_id
 
-    def state(self) -> dict[str, list[dict[str, Any]]]:
+    def state(self) -> dict[str, Any]:
         with closing(connect(self.root)) as conn:
-            out: dict[str, list[dict[str, Any]]] = {}
-            for table in ("runs", "subtasks", "scorecard", "run_events", "artifacts", "handoffs", "decisions", "agent_messages", "approvals"):
-                rows = conn.execute(f"SELECT * FROM {table} WHERE run_id = ? ORDER BY rowid DESC LIMIT 200", (self.run_id,)).fetchall()
+            out: dict[str, Any] = {}
+            for table in (
+                "runs",
+                "subtasks",
+                "scorecard",
+                "run_events",
+                "artifacts",
+                "handoffs",
+                "decisions",
+                "agent_messages",
+                "approvals",
+            ):
+                rows = conn.execute(
+                    f"SELECT * FROM {table} WHERE run_id = ? ORDER BY rowid DESC LIMIT 200",
+                    (self.run_id,),
+                ).fetchall()
                 out[table] = [dict(row) for row in rows]
-            costs = [float(row.get("usd", 0.0) or 0.0) for row in out.get("scorecard", [])]
+            costs = [
+                float(row.get("usd", 0.0) or 0.0) for row in out.get("scorecard", [])
+            ]
             events = out.get("run_events", [])
-            last_event = max((float(row.get("created_at", 0.0)) for row in events), default=0.0)
-            out["panel"] = {"agent_cost_usd": round(sum(costs), 6), "stuck": bool(last_event and time.time() - last_event > 60)}
+            last_event = max(
+                (float(row.get("created_at", 0.0)) for row in events), default=0.0
+            )
+            out["panel"] = {
+                "agent_cost_usd": round(sum(costs), 6),
+                "stuck": bool(last_event and time.time() - last_event > 60),
+            }
             return out
-

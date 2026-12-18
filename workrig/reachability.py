@@ -23,14 +23,21 @@ def _imports(path: Path) -> set[str]:
 
 def _long_functions(path: Path) -> list[str]:
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    return [node.name for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.end_lineno - node.lineno + 1 > 50]
+    return [
+        node.name
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and ((node.end_lineno or node.lineno) - node.lineno + 1) > 50
+    ]
 
 
 def check_reachability(root: Path) -> dict[str, Any]:
     package = root / "workrig"
     files = sorted(package.glob("*.py"))
     names = {path.stem for path in files}
-    graph = {path.stem: {name for name in _imports(path) if name in names} for path in files}
+    graph = {
+        path.stem: {name for name in _imports(path) if name in names} for path in files
+    }
     reachable = {"cli", "panel", "setup_pack", "doctor"}
     changed = True
     while changed:
@@ -40,10 +47,21 @@ def check_reachability(root: Path) -> dict[str, Any]:
                 if child not in reachable:
                     reachable.add(child)
                     changed = True
-    tested = set()
+    tested: set[str] = set()
     for path in (root / "tests").glob("test_*.py"):
         tested.update(name for name in _imports(path) if name in names)
     orphaned = sorted(names - reachable - tested - {"__init__"})
-    oversized = {path.name: _long_functions(path) for path in files if _long_functions(path)}
-    oversized_files = [path.name for path in files if len(path.read_text(encoding="utf-8").splitlines()) > 400]
-    return {"orphaned_modules": orphaned, "oversized_files": oversized_files, "long_functions": oversized, "clean": not orphaned and not oversized_files and not oversized}
+    oversized = {
+        path.name: _long_functions(path) for path in files if _long_functions(path)
+    }
+    oversized_files = [
+        path.name
+        for path in files
+        if len(path.read_text(encoding="utf-8").splitlines()) > 400
+    ]
+    return {
+        "orphaned_modules": orphaned,
+        "oversized_files": oversized_files,
+        "long_functions": oversized,
+        "clean": not orphaned and not oversized_files and not oversized,
+    }

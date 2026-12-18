@@ -1,93 +1,97 @@
 # workrig
 
-Safe, measurable coding-agent runs in isolated Git worktrees—with deterministic
-policy gates, rollback, and verification around `agy`, `claude`, or `codex`.
+**A deterministic-first coding-agent harness for `agy`, `codex`, `claude`, and local `ollama`.**
 
-Workrig is for developers who want agents to make real repository changes without
-giving up reviewable diffs, secret hygiene, or a recoverable failure path.
+`workrig` wraps coding agents in isolated Git worktrees with strict policy gates, blast-radius caps, real verification, and instant rollback—so agents can make real repository changes without leaking secrets, mutating pre-existing tests, or leaving broken state behind.
+
+Zero third-party runtime dependencies. Python 3.12+ standard library + SQLite WAL + Git.
+
+---
+
+## How It Works
+
+```mermaid
+flowchart LR
+    G["Goal"] --> R["Route Agent + Context Slice (150-400 LOC)"]
+    R --> W["Isolated Git Worktree (.worktrees/)"]
+    W --> C["Cascade: fast -> frontier (or local ollama)"]
+    C --> P["PreToolUse + Post-Turn Diff Gate"]
+    P --> V["Deterministic Verify (ruff + tests + CI repair)"]
+    V --> RV["Optional R=1 Diff-Only Review"]
+    RV --> D{"Passed?"}
+    D -- Yes --> M["Ready to Merge"]
+    D -- No / Blocked --> RB["PAUSED (receipt) or Rollback (refs/workrig/pre/*)"]
+```
+
+1. **Deterministic Routing & Bounded Context:** Selects a specialist from [config/agents.toml](config/agents.toml), retrieves up to 3 relevant playbooks from 48 local `skills/*/SKILL.md` files via FTS5 BM25, and builds a 150–400 line context slice (`rg` + `ast-grep` + Python `ast`) within a strict token budget.
+2. **Worktree & Env Isolation:** Creates `.worktrees/<run_id>-<subtask_id>` with `core.hooksPath=/dev/null`, strips untrusted repo configs (`.claude`, `.codex`, `.cursor`, `.mcp.json`), and scrubs secrets (`AWS_*`, `*_TOKEN`, `*_SECRET`, `DATABASE_URL`, etc.) from child environments.
+3. **Policy & Blast-Radius Enforcement:** Blocks path escapes, symlinks, credential reads, dangerous git/shell commands, and edits/renames of pre-existing test files. Pauses for a single-use SHA-256 receipt if diffs exceed `max_files`, `max_loc_delta`, `max_net_delete_pct`, or touch lockfiles.
+4. **Local Ollama Tool-Calling:** Runs local models (e.g. `qwen3.5:9b-nvfp4`) through a typed `ToolRegistry` with content-hash (`hashline`) edits, circuit breakers, and exact provider token telemetry.
+5. **Deterministic Verification & Rollback:** Runs `ruff` and `unittest` outside the LLM with bounded CI repair retries, optional `R=1` cross-model diff review (`--review`), and immutable `refs/workrig/pre/<run_id>` rollback + `-pgid` process cleanup.
+
+---
 
 ## Quickstart
 
 ```bash
-# Optional: symlink ~/.local/bin/workrig
+# Install `workrig` into ~/.local/bin (or run ./bin/workrig directly)
 ./install.sh
 
-# Run a goal in an isolated Git worktree
-./bin/workrig run "Add subtract(a, b) to app.py and unit tests" --agent auto
+# Check local CLIs, Ollama models, skills, and blackboard health
+workrig doctor
 
-# List the configured domain agents
-./bin/workrig agents list
+# Run a task in an isolated worktree (use --cli ollama for local free inference)
+workrig run "Add subtract(a, b) to app.py with unit tests" --cli ollama
 
-# Print the 60-second briefing for the latest (or specific) run
-./bin/workrig status [run_id]
+# Inspect the 60-second run briefing
+workrig status
 
-# Restore pre-run git state, remove worktrees, and kill -pgid child processes
-./bin/workrig rollback <run_id>
+# Run the versioned eval suite with task-specific acceptance checks
+workrig eval --cli ollama --limit 3
 
-# Manage delta lessons (.workrig/lessons.jsonl + SQLite FTS5 BM25 cache)
-./bin/workrig lessons [list|add|prune|promote <id>]
+# Roll back any run cleanly to its pre-run ref
+workrig rollback <run_id>
 ```
 
-## Architecture
+---
 
-```text
-goal → deterministic route + bounded context → model worker
-     → policy/diff gate → lint + tests → optional one-shot review
-     → PASSED / PAUSED / rollback
-```
+## CLI Commands
 
-The default path is one worker. Parallel mode is opt-in and requires disjoint file
-ownership. Every model attempt is recorded with an explicit provider-vs-heuristic
-usage source in the local SQLite blackboard.
-
-- **10 CLI Commands:** `run`, `status`, `rollback`, `resume`, `parallel`, `lessons`, `agents`, `doctor`, `eval`, `queue` ([`bin/workrig`](bin/workrig), [`workrig/cli.py`](workrig/cli.py))
-- **Customization Surface:**
-  1. [`AGENTS.md`](AGENTS.md) (≤80 lines: commands + invariants only)
-  2. [`config/model_routes.toml`](config/model_routes.toml) (tier → CLI, `heavy`/`minimal` mode, timeout/turn cap, reasoning effort)
-  3. [`workrig/context_slice.py`](workrig/context_slice.py) (`rg` + `ast-grep` + `ast` → 150–400 line context slices)
-  4. [`config/policy.toml`](config/policy.toml) (4-tier autonomy ladder, blast-radius caps, secret-stripping env policy)
-  5. `.workrig/lessons.jsonl` + SQLite FTS5 cache + up to 3 lazy-loaded playbooks selected from 36 local `skills/*/SKILL.md` files
-- **Deterministic Enforcement:**
-  - Native OS sandboxes (`agy --sandbox`, `codex exec -s workspace-write`, Claude `PreToolUse` `exit 2`)
-  - CLI-agnostic post-turn git-diff gate (`max_files`, `max_loc_delta`, `>30%` net deletion, new lockfiles, protected pre-existing tests)
-  - `env -i` secret stripping while preserving native CLI auth
-  - Cold-restart cascade (`fast` → `frontier`) + optional `R=1` diff-only cross-model review (`--review`)
-  - Immutable `refs/workrig/pre/<run_id>` rollback + per-turn `GIT_INDEX_FILE` shadow snapshots + `-pgid` process-group termination
-
-## Why workrig
-
-| Guarantee | How it works |
+| Command | Purpose |
 |---|---|
-| Small diffs | Context slices, protected-test snapshots, and blast-radius caps |
-| Recoverable runs | Isolated worktrees, immutable pre-run refs, shadow snapshots, process cleanup |
-| Lower token waste | Deterministic routing, FTS5 skill retrieval, bounded context, fast→frontier cascade |
-| Evidence, not vibes | Fresh Ruff/tests, scorecards, lifecycle events, and optional diff-only review |
+| `workrig run "<goal>"` | Execute a goal in an isolated worktree (`--cli`, `--agent`, `--mode`, `--sandbox`, `--review`, `--no-internet`) |
+| `workrig status [run_id]` | Print the 60-second briefing, verify output, spend, and event count |
+| `workrig rollback <run_id>` | Kill process group, remove worktrees, and restore `refs/workrig/pre/<run_id>` |
+| `workrig resume <run_id> --receipt <id>` | Consume a single-use approval receipt and re-verify a `PAUSED` run |
+| `workrig parallel <spec.json>` | Run disjoint subtasks in parallel worktrees with overlap detection and merge verification |
+| `workrig doctor` | Inspect available CLIs, reachable Ollama models, skill audits, and DB state |
+| `workrig eval` | Run tasks from [evals/tasks.json](evals/tasks.json) in isolated temp repos (`--cli`, `--category`, `--limit`, `--dry-run`) |
+| `workrig queue [list\|enqueue\|run-next]` | Manage the SQLite-backed durable local task queue |
+| `workrig agents [list\|info <name>]` | Inspect the 14 configured domain agents |
+| `workrig lessons [list\|add\|prune\|promote]` | Manage `.workrig/lessons.jsonl` failure/success memory |
 
-Current benchmark baseline and measurement caveats are in [`AUDIT.md`](AUDIT.md).
-The project does not claim real-provider success or billing numbers until a provider
-usage adapter and fixture eval corpus are enabled.
+---
 
-## Flagship demos
+## Safety & Architecture Guarantees
 
-- **Safe feature:** add a function and tests while workrig limits the diff and runs
-  verification in an isolated worktree.
-- **Recoverable failure:** let a run hit a policy or test failure, inspect the event
-  trail, then roll back to the immutable pre-run ref.
-- **Parallel review:** split genuinely disjoint work, merge only after ownership and
-  deterministic verification checks, then request one diff-only critic.
+| Guarantee | Mechanism |
+|---|---|
+| **Untrusted repo isolation** | Loads [config/policy.toml](config/policy.toml), [config/model_routes.toml](config/model_routes.toml), and [config/agents.toml](config/agents.toml) from `workrig` home only unless `WORKRIG_TRUST_REPO_CONFIG=1` |
+| **No-op rejection** | Runs that make 0 real file changes return `NO_CHANGE` instead of false `PASSED` |
+| **Terminal-state guarantee** | Crashes/exceptions in orchestration always persist `FAILED` in `.workrig/blackboard.db` |
+| **Atomic spend & queue** | SQLite WAL `add_run_spend` and `BEGIN IMMEDIATE` queue claims prevent parallel race conditions |
+| **Provider vs. heuristic labels** | Every attempt logs `measurement_source` (`provider` for Ollama, `heuristic` where external CLIs omit usage) |
 
-The reproducible 90-day plan is in [`ROADMAP.md`](ROADMAP.md).
+---
 
-## Contributing and security
-
-Read [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a change. Report
-vulnerabilities privately using [`SECURITY.md`](SECURITY.md). Skills are reviewed
-and registered in [`SKILLS_REGISTRY.md`](SKILLS_REGISTRY.md); popularity alone is
-not an approval signal.
-
-## Verification
+## Verification & Docs
 
 ```bash
-ruff check .
-python3 -m unittest discover -s tests -v
+./scripts/gate.sh --quick   # unittest + ruff + mypy + <=400 LOC / <=45 stmts-per-fn check
 ```
+
+- [DESIGN.md](DESIGN.md) — Harness architecture, workflow, and token-efficiency design
+- [AUDIT.md](AUDIT.md) — Phase 0 baseline audit and ranked weaknesses
+- [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md) — Baseline and synthetic overhead measurements
+- [ROADMAP.md](ROADMAP.md) — 90-day prioritized roadmap
+- [SKILLS_REGISTRY.md](SKILLS_REGISTRY.md) & [SECURITY.md](SECURITY.md) — Skill provenance gate and vulnerability reporting

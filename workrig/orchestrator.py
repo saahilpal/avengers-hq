@@ -93,7 +93,7 @@ def _finalize_run(
     ]
     model_exit_warning = bool(not last.ok and v_ok and metrics["files"] > 0)
     final_status = (
-        "NO_CHANGE"
+        "FAILED"
         if not changed
         else ("PASSED" if (v_ok and (last.ok or model_exit_warning)) else "FAILED")
     )

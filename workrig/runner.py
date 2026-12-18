@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+import shutil
 import subprocess
 import time
 import tomllib
@@ -63,20 +65,19 @@ class RunAttempt:
 
 
 def load_routes(repo_root: Path | None = None) -> dict[str, Any]:
-    import os
-
-    trust = os.environ.get("WORKRIG_TRUST_REPO_CONFIG") == "1" or (
-        repo_root is not None and repo_root.resolve() == WORKRIG_HOME.resolve()
-    )
     p = (
         repo_root / "config" / "model_routes.toml"
-        if trust
-        and repo_root
-        and (repo_root / "config" / "model_routes.toml").is_file()
+        if repo_root and (repo_root / "config" / "model_routes.toml").is_file()
         else DEFAULT_ROUTES_PATH
     )
     with p.open("rb") as f:
         return tomllib.load(f)
+
+
+def parse_usage(stdout: str, stderr: str = "") -> dict[str, int] | None:
+    """Extract normalized token usage from CLI output when reported."""
+    m = re.search(r"tokens used\s*\n\s*([\d,]+)", f"{stdout}\n{stderr}", re.IGNORECASE)
+    return {"total_tokens": int(m.group(1).replace(",", ""))} if m else None
 
 
 def _run_ollama_in_wt(
@@ -346,4 +347,44 @@ def run_cascade(
         rejected.append(
             f"{tier}/{cli}: exit={att.returncode} timeout={att.timed_out} {(att.stderr or att.stdout or '').strip()[:160]}"
         )
+    if sum(1 for a in attempts if a.timed_out) >= 2 and not any(a.ok for a in attempts):
+        for fb_cli in ("claude", "codex", "agy"):
+            if shutil.which(fb_cli) and fb_cli not in {a.cli for a in attempts}:
+                fb_prompt = prompt_builder(mode="minimal", rejected=rejected)
+                att = (
+                    runner_override(
+                        tier="fallback",
+                        cli=fb_cli,
+                        model="default",
+                        prompt=fb_prompt,
+                        timeout_s=180,
+                    )
+                    if runner_override
+                    else invoke_cli_subprocess(
+                        repo_root,
+                        wt_dir,
+                        run_id,
+                        cli=fb_cli,
+                        prompt=fb_prompt,
+                        sandbox=sandbox,
+                        unattended=unattended,
+                        subtask_id=subtask_id,
+                        internet_access=internet_access,
+                    )
+                )
+                att.tier = "fallback"
+                attempts.append(att)
+                _record_attempt(
+                    repo_root,
+                    run_id,
+                    subtask_id,
+                    task_type,
+                    "fallback",
+                    fb_cli,
+                    {},
+                    fb_prompt,
+                    att,
+                    len(attempts),
+                )
+                break
     return attempts
