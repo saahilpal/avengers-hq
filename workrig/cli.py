@@ -20,6 +20,7 @@ from .orchestrator import (
     orchestrate_run,
     resume_paused_run,
 )
+from .queue import checkpoint as queue_checkpoint
 from .queue import claim as queue_claim
 from .queue import enqueue as queue_enqueue
 from .queue import finish as queue_finish
@@ -214,6 +215,11 @@ def _cmd_queue(root: Path, ns: Any) -> int:
         return 0
     res = orchestrate_run(
         root, item["goal"], cli=str(item["payload"].get("cli") or ns.cli)
+    )
+    queue_checkpoint(
+        root,
+        item["task_id"],
+        {"status": res.get("status"), "run_id": res.get("run_id")},
     )
     queue_finish(
         root, item["task_id"], "passed" if res.get("status") == "PASSED" else "failed"

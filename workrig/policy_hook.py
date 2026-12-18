@@ -108,6 +108,26 @@ def wrap_untrusted(label: str, text: str) -> str:
     )
 
 
+def _check_git_cmd(tokens: list[str], norm_cmd: str) -> tuple[bool, str]:
+    for i, tok in enumerate(tokens[1:], 1):
+        if tok == "-C" and i + 1 < len(tokens) and tokens[i + 1] not in {".", "./"}:
+            return False, f"hard-denied git -C outside worktree: {tokens[i + 1]}"
+        if tok.startswith("-C") and len(tok) > 2 and tok[2:] not in {".", "./"}:
+            return False, f"hard-denied git -C outside worktree: {tok[2:]}"
+        if tok == "--git-dir" or tok.startswith("--git-dir="):
+            return False, f"hard-denied git --git-dir: {tok}"
+    tset = set(tokens[1:])
+    if (
+        "--no-verify" in tset
+        or "commit" in tset
+        or ("push" in tset and bool(tset & {"-f", "--force", "--all", "--tags"}))
+        or ("reset" in tset and "--hard" in tset)
+        or ("branch" in tset and "-D" in tset)
+    ):
+        return False, f"hard-denied git command: {norm_cmd}"
+    return True, "ok"
+
+
 def _check_command_policy(
     cmd: str, auto: dict[str, Any], protected_tests: tuple[str, ...] | list[str] = ()
 ) -> tuple[bool, str]:
@@ -130,33 +150,41 @@ def _check_command_policy(
         tokens = shlex.split(norm_cmd)
     except ValueError:
         tokens = norm_cmd.split()
-    for tok in tokens:
-        if any(fnmatch(tok, pt) or pt in tok for pt in protected_tests):
-            return False, f"protected pre-existing test file in command: {tok}"
     while tokens and os.path.basename(tokens[0]) in {"env", "command", "nohup", "nice"}:
         tokens = tokens[1:]
         while tokens and (tokens[0].startswith("-") or ("=" in tokens[0])):
             tokens = tokens[1:]
-    if tokens and os.path.basename(tokens[0]) in {"sh", "bash", "zsh", "dash", "ksh"}:
+    if not tokens:
+        return True, "ok"
+    exe = os.path.basename(tokens[0])
+    if exe in {"sh", "bash", "zsh", "dash", "ksh"}:
         c_idx = next(
             (i for i, t in enumerate(tokens[1:], 1) if t.startswith("-") and "c" in t),
             -1,
         )
         if c_idx != -1 and c_idx + 1 < len(tokens):
             return _check_command_policy(tokens[c_idx + 1], auto, protected_tests)
-    if tokens and os.path.basename(tokens[0]) == "git":
-        if "-C" in tokens[1:]:
-            ci = tokens.index("-C")
-            if ci + 1 < len(tokens) and tokens[ci + 1] not in {".", "./"}:
-                return False, f"hard-denied git -C outside worktree: {tokens[ci + 1]}"
-        tset = set(tokens[1:])
-        if (
-            "--no-verify" in tset
-            or ("push" in tset and bool(tset & {"-f", "--force", "--all", "--tags"}))
-            or ("reset" in tset and "--hard" in tset)
-            or ("branch" in tset and "-D" in tset)
-        ):
-            return False, f"hard-denied git command: {norm_cmd}"
+    if exe.startswith(("python", "perl", "ruby", "node")) and any(
+        f in tokens[1:] for f in ("-c", "-e")
+    ):
+        return False, "hard-denied inline interpreter eval"
+    if (
+        exe == "rm"
+        and any("r" in t and t.startswith("-") for t in tokens[1:])
+        and any(t in {"/", "~"} or t.startswith("/etc") for t in tokens[1:])
+    ):
+        return False, f"hard-denied rm command: {norm_cmd}"
+    is_test_runner = exe in {"pytest", "ruff"} or (
+        exe.startswith("python")
+        and "-m" in tokens[1:]
+        and ("unittest" in tokens or "pytest" in tokens)
+    )
+    if not is_test_runner:
+        for tok in tokens:
+            if any(fnmatch(tok, pt) or pt in tok for pt in protected_tests):
+                return False, f"protected pre-existing test file in command: {tok}"
+    if exe == "git":
+        return _check_git_cmd(tokens, norm_cmd)
     return True, "ok"
 
 

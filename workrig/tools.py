@@ -152,9 +152,12 @@ def sandboxed_shell(
         raise ToolError("INVALID_INPUT", str(exc)) from exc
     if not argv:
         raise ToolError("INVALID_INPUT", "empty command")
+    exe = os.path.basename(argv[0])
+    if exe in {"env", "sh", "bash", "zsh", "dash", "ksh", "command", "nohup", "nice"}:
+        raise ToolError("POLICY_DENIED", f"wrapper/shell binary not allowed: {exe}")
     if (
         len(argv) >= 2
-        and os.path.basename(argv[0]).startswith(("python", "perl", "ruby", "node"))
+        and exe.startswith(("python", "perl", "ruby", "node"))
         and any(f in argv[1:] for f in ("-c", "-e"))
     ):
         raise ToolError("POLICY_DENIED", "inline interpreter eval not allowed")

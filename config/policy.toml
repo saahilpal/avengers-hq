@@ -7,6 +7,7 @@ hard_deny_paths = [
   "~/.git-credentials",
   "hooks/**",
   ".workrig/**",
+  ".workrig-protected-tests.json",
 ]
 hard_deny_cmds = [
   "--no-verify",

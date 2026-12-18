@@ -67,13 +67,20 @@ def claim(root: Path) -> dict[str, Any] | None:
 
 
 def list_queue(root: Path, limit: int = 20) -> list[dict[str, Any]]:
-    _init(root)
-    with closing(connect(root)) as conn:
-        rows = conn.execute(
-            "SELECT task_id, goal, status, updated_at FROM task_queue ORDER BY updated_at DESC LIMIT ?",
-            (limit,),
-        ).fetchall()
-        return [dict(r) for r in rows]
+    from .blackboard import _connect_ro
+
+    conn = _connect_ro(root)
+    if not conn:
+        return []
+    try:
+        with closing(conn):
+            rows = conn.execute(
+                "SELECT task_id, goal, status, updated_at FROM task_queue ORDER BY updated_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def checkpoint(root: Path, task_id: str, data: dict[str, Any]) -> bool:
