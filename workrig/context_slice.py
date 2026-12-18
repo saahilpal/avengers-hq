@@ -126,6 +126,21 @@ def _ast_grep_defs(repo_root: Path, sym: str) -> list[tuple[str, int]]:
     return out
 
 
+def _pad_repo_context(
+    root: Path, lines: list[str], seen_files: set[Path] | list[Path]
+) -> list[str]:
+    if len(lines) < MIN_LINES:
+        for p in sorted(root.rglob("*.py")):
+            if any(part in IGNORE_DIRS for part in p.parts) or p in seen_files:
+                continue
+            rel_src = str(p.relative_to(root))
+            lines.append(f"\n### Repo Context: {rel_src}")
+            lines.extend(_read_window(p, 1, max(60, MIN_LINES - len(lines) + 10)))
+            if len(lines) >= MIN_LINES:
+                break
+    return lines
+
+
 def build_context_slice(
     repo_root: Path, goal: str, target_files: list[str] | None = None
 ) -> str:
@@ -176,20 +191,9 @@ def build_context_slice(
     for p in sorted(root.rglob("test_*.py"))[:3]:
         if any(part in IGNORE_DIRS for part in p.parts):
             continue
-        rel = p.relative_to(root)
-        chunks.append(f"\n### Test: {rel}")
+        rel_test = str(p.relative_to(root))
+        chunks.append(f"\n### Test: {rel_test}")
         chunks.extend(_read_window(p, 1, 45))
 
-    lines = "\n".join(chunks).splitlines()
-    # Pad to >=150 lines from repo source files if repo is small/sparse
-    if len(lines) < MIN_LINES:
-        for p in sorted(root.rglob("*.py")):
-            if any(part in IGNORE_DIRS for part in p.parts) or p in seen_files:
-                continue
-            rel = p.relative_to(root)
-            lines.append(f"\n### Repo Context: {rel}")
-            lines.extend(_read_window(p, 1, max(60, MIN_LINES - len(lines) + 10)))
-            if len(lines) >= MIN_LINES:
-                break
-
+    lines = _pad_repo_context(root, "\n".join(chunks).splitlines(), seen_files)
     return "\n".join(lines[:MAX_LINES])

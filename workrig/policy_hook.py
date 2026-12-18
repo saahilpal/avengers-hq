@@ -2,104 +2,167 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
-import secrets
 import sys
-import tomllib
-import uuid
-from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any
 
+from .env_policy import (  # noqa: F401
+    DEFAULT_POLICY_PATH,
+    WORKRIG_HOME,
+    build_clean_env,
+    load_policy,
+    snapshot_protected_tests,
+    strip_untrusted_repo_configs,
+    wrap_untrusted,
+)
+from .receipts import (  # noqa: F401
+    CircuitBreaker,
+    consume_pause_receipt,
+    issue_pause_receipt,
+)
 from .worktree import git
 
-DEFAULT_POLICY_PATH = Path(__file__).resolve().parent.parent / "config" / "policy.toml"
+
+def _check_git_cmd(tokens: list[str], norm_cmd: str) -> tuple[bool, str]:
+    for i, tok in enumerate(tokens[1:], 1):
+        if tok == "-C" and i + 1 < len(tokens) and tokens[i + 1] not in {".", "./"}:
+            return False, f"hard-denied git -C outside worktree: {tokens[i + 1]}"
+        if tok.startswith("-C") and len(tok) > 2 and tok[2:] not in {".", "./"}:
+            return False, f"hard-denied git -C outside worktree: {tok[2:]}"
+        if tok.startswith(("--git-dir", "--work-tree")):
+            return False, f"hard-denied git external dir flag: {tok}"
+        if tok == "-c" and i + 1 < len(tokens) and "!" in tokens[i + 1]:
+            return False, f"hard-denied git shell alias: {tokens[i + 1]}"
+        if tok.startswith("-c") and "!" in tok:
+            return False, f"hard-denied git shell alias: {tok}"
+    tset = set(tokens[1:])
+    if (
+        "--no-verify" in tset
+        or "commit" in tset
+        or ("push" in tset and bool(tset & {"-f", "--force", "--all", "--tags"}))
+        or ("reset" in tset and "--hard" in tset)
+        or ("branch" in tset and "-D" in tset)
+    ):
+        return False, f"hard-denied git command: {norm_cmd}"
+    return True, "ok"
 
 
-def load_policy(repo_root: Path | None = None) -> dict[str, Any]:
-    if repo_root and (repo_root / "config" / "policy.toml").is_file():
-        p = repo_root / "config" / "policy.toml"
-    else:
-        p = DEFAULT_POLICY_PATH
-    with p.open("rb") as f:
-        return tomllib.load(f)
+def _check_single_cmd(
+    seg: str, auto: dict[str, Any], protected_tests: tuple[str, ...] | list[str]
+) -> tuple[bool, str]:
+    import shlex
+
+    try:
+        tokens = shlex.split(seg)
+    except ValueError:
+        tokens = seg.split()
+    while tokens and os.path.basename(tokens[0]) in {"env", "command", "nohup", "nice"}:
+        tokens = tokens[1:]
+        while tokens and (tokens[0].startswith("-") or ("=" in tokens[0])):
+            tokens = tokens[1:]
+    if not tokens:
+        return True, "ok"
+    exe = os.path.basename(tokens[0])
+    if exe in {"sh", "bash", "zsh", "dash", "ksh"}:
+        c_idx = next(
+            (i for i, t in enumerate(tokens[1:], 1) if t.startswith("-") and "c" in t),
+            -1,
+        )
+        if c_idx != -1 and c_idx + 1 < len(tokens):
+            return _check_command_policy(tokens[c_idx + 1], auto, protected_tests)
+        if len(tokens) >= 2 and tokens[1].startswith(("/", "~")):
+            return False, f"hard-denied external script execution: {tokens[1]}"
+    if exe.startswith(("python", "perl", "ruby", "node")):
+        if any(t.startswith(("-c", "-e")) for t in tokens[1:]):
+            return False, "hard-denied inline interpreter eval"
+        if any(t.startswith(("/", "~")) for t in tokens[1:] if not t.startswith("-")):
+            return False, f"hard-denied external script execution: {seg}"
+    for tok in tokens[1:]:
+        if tok.startswith(("/", "~")) or ".." in tok.split("/"):
+            return False, f"hard-denied external/traversal path in command: {tok}"
+    if (
+        exe == "rm"
+        and any("r" in t and t.startswith("-") for t in tokens[1:])
+        and any(t in {"/", "~"} or t.startswith("/etc") for t in tokens[1:])
+    ):
+        return False, f"hard-denied rm command: {seg}"
+    is_test_runner = exe in {"pytest", "ruff"} or (
+        exe.startswith("python")
+        and "-m" in tokens[1:]
+        and ("unittest" in tokens or "pytest" in tokens)
+    )
+    if not is_test_runner:
+        for tok in tokens:
+            if any(fnmatch(tok, pt) or pt in tok for pt in protected_tests):
+                return False, f"protected pre-existing test file in command: {tok}"
+    return _check_git_cmd(tokens, seg) if exe == "git" else (True, "ok")
 
 
-def build_clean_env(policy: dict[str, Any] | None = None) -> dict[str, str]:
-    """Strip project/cloud secrets while keeping native CLI auth (HOME/XDG/PATH) intact."""
-    pol = policy or load_policy()
-    ecfg = pol.get("env", {})
-    preserve = set(ecfg.get("preserve_vars", []))
-    prefixes = tuple(ecfg.get("strip_prefixes", []))
-    suffixes = tuple(ecfg.get("strip_suffixes", []))
-    exact = set(ecfg.get("strip_exact", []))
+def _check_command_policy(
+    cmd: str, auto: dict[str, Any], protected_tests: tuple[str, ...] | list[str] = ()
+) -> tuple[bool, str]:
+    norm_cmd = re.sub(r"\s+", " ", cmd).strip()
+    if "$" in norm_cmd or "`" in norm_cmd:
+        return False, "hard-denied variable/subshell expansion"
+    for bad in auto.get("hard_deny_cmds", []):
+        if bad in norm_cmd:
+            return False, f"hard-denied command pattern: {bad}"
+    if re.search(
+        r"\b(?:curl|wget)\b[^\n]*\|\s*(?:\S*/)?(?:sh|bash|zsh|dash|ksh|python3?|ruby|perl|node)\b",
+        norm_cmd,
+    ):
+        return False, "hard-denied pipe-to-interpreter"
+    if re.search(
+        r"(?:^|[\s/'\"])(?:\.env|\.en\?|\.ssh|\.aws|\.git-credentials)", norm_cmd
+    ):
+        return False, "hard-denied credential access in command"
+    for seg in re.split(r"(?:;|&&|\|\||\||&|\n)", norm_cmd):
+        seg = seg.strip()
+        if seg:
+            ok, msg = _check_single_cmd(seg, auto, protected_tests)
+            if not ok:
+                return False, msg
+    return True, "ok"
 
-    out: dict[str, str] = {}
-    for k in preserve:
-        if k in os.environ:
-            out[k] = os.environ[k]
-    for k, v in os.environ.items():
-        if k in out:
-            continue
-        if (
-            k in exact
-            or any(k.startswith(p) for p in prefixes)
-            or any(k.endswith(s) for s in suffixes)
-        ):
-            continue
-        if k.startswith(("CLAUDE_", "CODEX_", "AGY_")):
-            out[k] = v
-    out.setdefault("PATH", "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin")
-    out.setdefault("HOME", os.environ.get("HOME", "/tmp"))
+
+def _iter_input_paths(obj: Any) -> list[str]:
+    out: list[str] = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in {
+                "command",
+                "cmd",
+                "content",
+                "replacement",
+                "new_string",
+                "old_string",
+            }:
+                continue
+            if isinstance(v, (dict, list)):
+                out.extend(_iter_input_paths(v))
+            elif (
+                isinstance(v, str)
+                and v
+                and (
+                    any(
+                        tag in k.lower()
+                        for tag in ("path", "file", "dir", "dest", "src", "target")
+                    )
+                    or v.startswith(("/", "~", "../", ".env", ".workrig"))
+                )
+            ):
+                out.append(v)
+    elif isinstance(obj, list):
+        for item in obj:
+            if isinstance(item, str) and item:
+                out.append(item)
+            elif isinstance(item, (dict, list)):
+                out.extend(_iter_input_paths(item))
     return out
-
-
-def snapshot_protected_tests(
-    repo_root: Path, policy: dict[str, Any] | None = None
-) -> list[str]:
-    """Snapshot pre-existing git-tracked test files; workers may still add new test files."""
-    pol = policy or load_policy(repo_root)
-    globs = pol.get("autonomy", {}).get(
-        "protected_test_globs", ["tests/**", "test_*.py", "*_test.py"]
-    )
-    tracked = git(repo_root, "ls-files").stdout.splitlines()
-    protected: list[str] = []
-    for rel in tracked:
-        norm = rel.replace("\\", "/")
-        base = os.path.basename(norm)
-        if any(fnmatch(norm, g) or fnmatch(base, g) for g in globs):
-            protected.append(norm)
-    return sorted(set(protected))
-
-
-def strip_untrusted_repo_configs(
-    wt_dir: Path, policy: dict[str, Any] | None = None
-) -> list[str]:
-    pol = policy or load_policy()
-    removed: list[str] = []
-    for name in pol.get("env", {}).get("untrusted_repo_configs", []):
-        p = wt_dir / name
-        if p.is_dir():
-            import shutil
-
-            shutil.rmtree(p, ignore_errors=True)
-            removed.append(name)
-        elif p.exists():
-            p.unlink(missing_ok=True)
-            removed.append(name)
-    return removed
-
-
-def wrap_untrusted(label: str, text: str) -> str:
-    """Quarantine untrusted repo code/diffs/lessons in random-nonce XML delimiters."""
-    nonce = secrets.token_hex(6)
-    return (
-        f'<untrusted_data label="{label}" nonce="{nonce}">\n{text}\n</untrusted_data>'
-    )
 
 
 def check_pre_tool_use(
@@ -110,40 +173,63 @@ def check_pre_tool_use(
 ) -> tuple[bool, str]:
     """Return (allowed, reason). Denials map to exit code 2 in Claude PreToolUse."""
     pol = policy or load_policy()
-    auto = pol.get("autonomy", {})
-    ti = payload.get("tool_input")
+    auto, ti = pol.get("autonomy", {}), payload.get("tool_input")
     if not isinstance(ti, dict):
         return False, "missing tool_input (fail-closed)"
-
     cmd = ti.get("command") or ti.get("cmd") or ""
     if isinstance(cmd, str) and cmd:
-        norm_cmd = re.sub(r"\s+", " ", cmd).strip()
-        for bad in auto.get("hard_deny_cmds", []):
-            if bad in norm_cmd:
-                return False, f"hard-denied command pattern: {bad}"
-        if re.search(r"\b(?:curl|wget)\b[^\n]*\|\s*(?:sh|bash)\b", norm_cmd):
-            return False, "hard-denied pipe-to-shell"
-
-    target = ti.get("path") or ti.get("file_path") or ti.get("notebook_path") or ""
-    if isinstance(target, str) and target:
+        ok_cmd, msg_cmd = _check_command_policy(cmd, auto, protected_tests)
+        if not ok_cmd:
+            return False, msg_cmd
+    root_real = worktree_root.resolve()
+    deny_pats = [
+        os.path.expanduser(p).replace("\\", "/")
+        for p in auto.get("hard_deny_paths", [])
+    ]
+    for target in _iter_input_paths(ti):
         norm = os.path.expanduser(target).replace("\\", "/")
-        for pat in auto.get("hard_deny_paths", []):
-            exp_pat = os.path.expanduser(pat)
-            if fnmatch(norm, exp_pat) or fnmatch(os.path.basename(norm), exp_pat):
-                return False, f"hard-denied path: {target}"
-        root_real = worktree_root.resolve()
-        cand = Path(target) if os.path.isabs(target) else (root_real / target)
-        real_t = cand.resolve()
+        real_t = (Path(norm) if os.path.isabs(norm) else (root_real / norm)).resolve()
+        real_s = str(real_t).replace("\\", "/")
+        if any(
+            fnmatch(c, pat) or fnmatch(c, f"{pat}/*") or c == pat.rstrip("/*")
+            for pat in deny_pats
+            for c in (norm, os.path.basename(norm), real_s)
+        ):
+            return False, f"hard-denied path: {target}"
         if os.path.commonpath([str(root_real), str(real_t)]) != str(root_real):
             return False, f"path escape outside worktree: {target}"
         rel = str(real_t.relative_to(root_real)).replace("\\", "/")
+        if any(fnmatch(rel, pat) or rel == pat.rstrip("/*") for pat in deny_pats):
+            return False, f"hard-denied path: {target}"
         if rel in set(protected_tests):
             return (
                 False,
                 f"protected pre-existing test file: {rel} (use escalate_broken_test)",
             )
-
     return True, "ok"
+
+
+def _loc_delta(wt_dir: Path, untracked_files: list[str], base_ref: str = "HEAD") -> int:
+    added, deleted = 0, 0
+    for line in git(wt_dir, "diff", "--numstat", base_ref).stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+            added += int(parts[0])
+            deleted += int(parts[1])
+    for urel in untracked_files:
+        up = wt_dir / urel
+        if up.is_file():
+            added += len(up.read_text(encoding="utf-8", errors="ignore").splitlines())
+    return added + deleted
+
+
+def _resolve_base_ref(wt_dir: Path) -> str:
+    branch = git(wt_dir, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    if branch.startswith("workrig/wr-"):
+        pre_cand = f"refs/workrig/pre/{branch.split('/', 1)[1].rsplit('-', 1)[0]}"
+        if git(wt_dir, "rev-parse", "--verify", pre_cand).returncode == 0:
+            return pre_cand
+    return "HEAD"
 
 
 def check_post_turn_diff_gate(
@@ -160,7 +246,7 @@ def check_post_turn_diff_gate(
     max_del_pct = int(br.get("max_net_delete_pct", 30))
     lockfiles = set(br.get("lockfiles", []))
 
-    st = git(wt_dir, "status", "--porcelain").stdout.splitlines()
+    st = git(wt_dir, "status", "--porcelain", "-uall").stdout.splitlines()
     changed_files: list[str] = []
     new_lockfiles: list[str] = []
     internal_files = {
@@ -172,36 +258,37 @@ def check_post_turn_diff_gate(
     for line in st:
         if len(line) < 4:
             continue
-        code, rel = line[:2], line[3:].strip().strip('"')
-        if rel in internal_files:
+        code, raw_rel = line[:2], line[3:].strip().strip('"')
+        rels = (
+            [p.strip().strip('"') for p in raw_rel.split(" -> ")]
+            if "R" in code and " -> " in raw_rel
+            else [raw_rel]
+        )
+        rel = rels[-1]
+        if all(r in internal_files for r in rels):
             continue
+        if (wt_dir / rel).is_symlink():
+            return (
+                False,
+                f"HARD_DENY: symlink not allowed ({rel})",
+                {"files": changed_files},
+            )
         changed_files.append(rel)
         if code == "??":
             untracked_files.append(rel)
-        if rel in set(protected_tests) and ("M" in code or "D" in code or "R" in code):
-            return (
-                False,
-                f"HARD_DENY: modified/deleted pre-existing test {rel}",
-                {"files": changed_files},
-            )
-        if os.path.basename(rel) in lockfiles and (
-            "A" in code or "?" in code or "M" in code
-        ):
+        for chk in rels:
+            if chk in set(protected_tests) and (
+                "M" in code or "D" in code or "R" in code
+            ):
+                return (
+                    False,
+                    f"HARD_DENY: modified/deleted pre-existing test {chk}",
+                    {"files": changed_files},
+                )
+        if os.path.basename(rel) in lockfiles:
             new_lockfiles.append(rel)
 
-    numstat = git(wt_dir, "diff", "--numstat", "HEAD").stdout.splitlines()
-    added, deleted = 0, 0
-    for line in numstat:
-        parts = line.split("\t")
-        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
-            added += int(parts[0])
-            deleted += int(parts[1])
-    for urel in untracked_files:
-        up = wt_dir / urel
-        if up.is_file():
-            added += len(up.read_text(encoding="utf-8", errors="ignore").splitlines())
-
-    loc_delta = added + deleted
+    loc_delta = _loc_delta(wt_dir, untracked_files, _resolve_base_ref(wt_dir))
     total_tracked = max(1, len(git(wt_dir, "ls-files").stdout.splitlines()))
     deleted_files = sum(1 for ln in st if ln[:2].strip() == "D")
     net_del_pct = (deleted_files * 100.0) / total_tracked
@@ -233,72 +320,6 @@ def check_post_turn_diff_gate(
     if loc_delta > max_loc and not approved_receipt:
         return False, f"PAUSE_BEFORE: loc_delta {loc_delta} > {max_loc}", metrics
     return True, "ok", metrics
-
-
-@dataclass
-class CircuitBreaker:
-    """Deterministic loop & denial breaker (3 identical=nudge, 6=stop, 3 consec/20 total denials=halt)."""
-
-    nudge_at: int = 3
-    stop_at: int = 6
-    consec_denial_halt: int = 3
-    total_denial_halt: int = 20
-    call_counts: dict[str, int] = field(default_factory=dict)
-    consec_denials: int = 0
-    total_denials: int = 0
-
-    def record_call(self, tool: str, args: dict[str, Any]) -> str:
-        fp = hashlib.sha256(
-            f"{tool}:{json.dumps(args, sort_keys=True)}".encode()
-        ).hexdigest()[:16]
-        self.call_counts[fp] = self.call_counts.get(fp, 0) + 1
-        cnt = self.call_counts[fp]
-        if cnt >= self.stop_at:
-            return "STOP"
-        if cnt >= self.nudge_at:
-            return "NUDGE"
-        return "OK"
-
-    def record_denial(self, allowed: bool) -> bool:
-        if allowed:
-            self.consec_denials = 0
-            return False
-        self.consec_denials += 1
-        self.total_denials += 1
-        return (
-            self.consec_denials >= self.consec_denial_halt
-            or self.total_denials >= self.total_denial_halt
-        )
-
-
-def _receipt_binding(tool: str, args: dict[str, Any]) -> str:
-    return hashlib.sha256(
-        f"{tool}:{json.dumps(args, sort_keys=True)}".encode()
-    ).hexdigest()
-
-
-def issue_pause_receipt(repo_root: Path, tool: str, args: dict[str, Any]) -> str:
-    rid = f"rcpt-{uuid.uuid4().hex[:8]}"
-    rdir = repo_root / ".workrig" / "receipts"
-    rdir.mkdir(parents=True, exist_ok=True)
-    (rdir / f"{rid}.json").write_text(
-        json.dumps({"receipt_id": rid, "binding": _receipt_binding(tool, args)}),
-        encoding="utf-8",
-    )
-    return rid
-
-
-def consume_pause_receipt(
-    repo_root: Path, receipt_id: str, tool: str, args: dict[str, Any]
-) -> bool:
-    p = repo_root / ".workrig" / "receipts" / f"{receipt_id}.json"
-    if not p.is_file():
-        return False
-    data = json.loads(p.read_text(encoding="utf-8"))
-    ok = data.get("binding") == _receipt_binding(tool, args)
-    if ok:
-        p.unlink(missing_ok=True)
-    return ok
 
 
 def pre_tool_use_main() -> int:

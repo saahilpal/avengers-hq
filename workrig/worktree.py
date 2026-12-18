@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import shutil
@@ -159,10 +160,8 @@ def kill_process_group(pgid: int | None) -> bool:
         except (ProcessLookupError, PermissionError):
             return True
         time.sleep(0.1)
-    try:
+    with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(pgid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        pass
     return True
 
 
@@ -180,12 +179,17 @@ def rollback_run(repo_root: Path, run_id: str) -> dict[str, object]:
             git(repo_root, "worktree", "remove", "--force", str(wt))
         branch = f"workrig/{run_id}-{sub['subtask_id']}"
         git(repo_root, "branch", "-D", branch)
+    merged_wt = repo_root / ".worktrees" / f"{run_id}-merged"
+    if merged_wt.exists():
+        git(repo_root, "worktree", "remove", "--force", str(merged_wt))
+    git(repo_root, "branch", "-D", f"workrig/{run_id}-merged")
     git(repo_root, "worktree", "prune")
     pre_ref = run["pre_ref"]
     sha = git(repo_root, "rev-parse", "--verify", pre_ref).stdout.strip()
     if sha:
         git(repo_root, "reset", "--hard", sha)
         git(repo_root, "clean", "-fd", "-e", ".workrig", "-e", ".worktrees")
+    git(repo_root, "update-ref", "-d", pre_ref)
     update_run(
         repo_root, run_id, status="ROLLED_BACK", next_decision="Rolled back cleanly."
     )
@@ -213,7 +217,10 @@ def apply_hashline_edit(
     wt_dir: Path, rel: str, line_no: int, expected_hash: str, new_line: str
 ) -> tuple[bool, str]:
     """Order-invariant anchored line edit with stale-anchor rejection and .py syntax auto-rollback."""
-    p = (wt_dir / rel).resolve()
+    root = wt_dir.resolve()
+    p = (root / rel).resolve()
+    if p != root and root not in p.parents:
+        return False, f"PATH_DENIED: {rel}"
     if not p.is_file():
         return False, f"FILE_NOT_FOUND: {rel}"
     raw = p.read_text(encoding="utf-8", errors="ignore")
