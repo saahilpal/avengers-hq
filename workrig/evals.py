@@ -17,6 +17,7 @@ class EvalTask:
     category: str
     goal: str
     check: str
+    accept_py: str = ""
 
 
 def load_tasks(path: Path | None = None) -> list[EvalTask]:
@@ -39,6 +40,7 @@ def load_tasks(path: Path | None = None) -> list[EvalTask]:
                 str(item["category"]),
                 str(item["goal"]),
                 str(item["check"]),
+                str(item.get("accept_py", "")),
             )
         )
     return tasks
@@ -95,6 +97,59 @@ def _percentile(values: list[float], pct: float) -> float:
     return round(ordered[idx], 3)
 
 
+def _verify_acceptance(worktree: str, task: EvalTask) -> bool:
+    if not task.accept_py:
+        return True
+    p = subprocess.run(
+        ["python3", "-B", "-c", task.accept_py],
+        cwd=worktree,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    return p.returncode == 0
+
+
+def _run_single_eval(
+    task: EvalTask, cli: str, runner_override: Any
+) -> tuple[dict[str, Any], int, int]:
+    import tempfile
+    import time
+
+    from .blackboard import list_events
+    from .orchestrator import orchestrate_run
+
+    tokens = 0
+    provider_events = 0
+    with tempfile.TemporaryDirectory() as td:
+        repo = Path(td)
+        _init_eval_repo(repo)
+        t0 = time.time()
+        res = orchestrate_run(repo, task.goal, cli=cli, runner_override=runner_override)
+        elapsed = round(time.time() - t0, 3)
+        for ev in list_events(repo, res["run_id"]):
+            if ev["phase"] == "model_attempt":
+                payload = ev["payload"]
+                tokens += int(payload.get("tokens", 0))
+                if payload.get("measurement_source") == "provider":
+                    provider_events += 1
+        wt_path = str(res.get("worktree", ""))
+        accepted = res["status"] == "PASSED" and (
+            not wt_path or _verify_acceptance(wt_path, task)
+        )
+        return (
+            {
+                "id": task.id,
+                "category": task.category,
+                "status": res["status"],
+                "passed": accepted,
+                "elapsed_s": elapsed,
+            },
+            tokens,
+            provider_events,
+        )
+
+
 def run_eval_suite(
     *,
     cli: str = "auto",
@@ -104,17 +159,10 @@ def run_eval_suite(
     runner_override: Any = None,
 ) -> dict[str, Any]:
     """Run a bounded slice of the eval corpus in isolated temp git repos and summarize metrics."""
-    import tempfile
-    import time
-
-    from .blackboard import list_events
-    from .orchestrator import orchestrate_run
-
     tasks = load_tasks()
     if category:
         tasks = [t for t in tasks if t.category == category]
     tasks = tasks[: max(1, limit)]
-
     if dry_run:
         return {
             "dry_run": True,
@@ -123,39 +171,16 @@ def run_eval_suite(
                 {"id": t.id, "category": t.category, "check": t.check} for t in tasks
             ],
         }
-
     results: list[dict[str, Any]] = []
     latencies: list[float] = []
     total_tokens = 0
     provider_events = 0
-
     for task in tasks:
-        with tempfile.TemporaryDirectory() as td:
-            repo = Path(td)
-            _init_eval_repo(repo)
-            t0 = time.time()
-            res = orchestrate_run(
-                repo, task.goal, cli=cli, runner_override=runner_override
-            )
-            elapsed = round(time.time() - t0, 3)
-            latencies.append(elapsed)
-            events = list_events(repo, res["run_id"])
-            for ev in events:
-                if ev["phase"] == "model_attempt":
-                    payload = ev["payload"]
-                    total_tokens += int(payload.get("tokens", 0))
-                    if payload.get("measurement_source") == "provider":
-                        provider_events += 1
-            results.append(
-                {
-                    "id": task.id,
-                    "category": task.category,
-                    "status": res["status"],
-                    "passed": res["status"] == "PASSED",
-                    "elapsed_s": elapsed,
-                }
-            )
-
+        row, tok, prov = _run_single_eval(task, cli, runner_override)
+        results.append(row)
+        latencies.append(float(row["elapsed_s"]))
+        total_tokens += tok
+        provider_events += prov
     passed = sum(1 for r in results if r["passed"])
     return {
         "dry_run": False,

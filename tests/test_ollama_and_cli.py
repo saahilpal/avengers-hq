@@ -127,8 +127,9 @@ class OllamaAndCliTests(unittest.TestCase):
             # Write a real helper file into the active worktree so no-op gate passes
             for cand in Path(_tf.gettempdir()).glob("tmp*/.worktrees/wr-*-st-01"):
                 if cand.is_dir():
-                    (cand / "helper.py").write_text(
-                        "def mul(a, b):\n    return a * b\n", encoding="utf-8"
+                    (cand / "app.py").write_text(
+                        "def add(a, b):\n    return a + b\n\ndef subtract(a, b):\n    return a - b\n\ndef multiply(a, b):\n    return a * b\n",
+                        encoding="utf-8",
                     )
             return RunAttempt(
                 ok=True,

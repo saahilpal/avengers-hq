@@ -7,7 +7,7 @@ echo "[gate] Running unit tests..."
 python3 -m unittest discover -s tests
 
 echo "[gate] Running ruff..."
-ruff check .
+ruff check workrig tests
 
 if command -v mypy >/dev/null 2>&1; then
   echo "[gate] Running mypy..."

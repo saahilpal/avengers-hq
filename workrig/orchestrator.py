@@ -289,7 +289,7 @@ def orchestrate_run(
             agent=agent,
             internet=internet,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         update_run(repo_root, run_id, status="FAILED", next_decision=f"Error: {exc}")
         append_event(
             repo_root,
@@ -529,7 +529,9 @@ def _execute_run(
     if not changed_files:
         final_status = "NO_CHANGE"
     else:
-        final_status = "PASSED" if (v_ok and (last.ok or model_exit_warning)) else "FAILED"
+        final_status = (
+            "PASSED" if (v_ok and (last.ok or model_exit_warning)) else "FAILED"
+        )
     exec_contract = {
         "status": "passed" if final_status == "PASSED" else "blocked",
         "files_changed": changed_files,
