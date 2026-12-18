@@ -112,11 +112,17 @@ def _run_parallel_subtask(
     changed = _changed_files(wt_dir)
     owned = set(spec.get("owned_files") or [])
     out_of_scope = [f for f in changed if owned and f not in owned]
-    v_ok, v_out = (
-        run_deterministic_verify(wt_dir)
-        if (last and last.ok and not out_of_scope)
-        else (False, f"OUT_OF_SCOPE: {out_of_scope}")
+    ok_gate, gate_msg, _ = check_post_turn_diff_gate(
+        wt_dir, protected, load_policy(repo_root)
     )
+    if not last or not last.ok:
+        v_ok, v_out = False, "SUBTASK_RUNNER_FAILED"
+    elif out_of_scope:
+        v_ok, v_out = False, f"OUT_OF_SCOPE: {out_of_scope}"
+    elif not ok_gate:
+        v_ok, v_out = False, gate_msg
+    else:
+        v_ok, v_out = run_deterministic_verify(wt_dir)
     if v_ok and review:
         rev = run_cross_model_review(
             repo_root,

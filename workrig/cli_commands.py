@@ -86,11 +86,7 @@ def build_cli_command(
             cmd.append("--sandbox")
         return [*cmd, *(["--model", model] if model else []), "-p", prompt]
     if cli == "codex":
-        sb = (
-            "danger-full-access"
-            if (sandbox != "seatbelt" or internet_access)
-            else "workspace-write"
-        )
+        sb = "danger-full-access" if sandbox != "seatbelt" else "workspace-write"
         cmd = ["codex", "exec", "-s", sb, "-c", f'model_reasoning_effort="{effort}"']
         return [*cmd, *(["-m", model] if model else []), prompt]
     if cli == "claude":

@@ -121,22 +121,28 @@ def check_pre_tool_use(
         for bad in auto.get("hard_deny_cmds", []):
             if bad in norm_cmd:
                 return False, f"hard-denied command pattern: {bad}"
-        if re.search(r"\b(?:curl|wget)\b[^\n]*\|\s*(?:sh|bash)\b", norm_cmd):
+        if re.search(
+            r"\b(?:curl|wget)\b[^\n]*\|\s*(?:sh|bash|zsh|dash|ksh)\b", norm_cmd
+        ):
             return False, "hard-denied pipe-to-shell"
+        if re.search(
+            r"(?:^|\s|/)(?:\.env(?:\.|\s|$)|\.ssh/|\.aws/|\.git-credentials)", norm_cmd
+        ):
+            return False, "hard-denied credential access in command"
 
     target = ti.get("path") or ti.get("file_path") or ti.get("notebook_path") or ""
     if isinstance(target, str) and target:
         norm = os.path.expanduser(target).replace("\\", "/")
-        for pat in auto.get("hard_deny_paths", []):
-            exp_pat = os.path.expanduser(pat)
-            if fnmatch(norm, exp_pat) or fnmatch(os.path.basename(norm), exp_pat):
-                return False, f"hard-denied path: {target}"
         root_real = worktree_root.resolve()
         cand = Path(target) if os.path.isabs(target) else (root_real / target)
         real_t = cand.resolve()
         if os.path.commonpath([str(root_real), str(real_t)]) != str(root_real):
             return False, f"path escape outside worktree: {target}"
         rel = str(real_t.relative_to(root_real)).replace("\\", "/")
+        for pat in auto.get("hard_deny_paths", []):
+            exp_pat = os.path.expanduser(pat)
+            if any(fnmatch(c, exp_pat) for c in (norm, os.path.basename(norm), rel)):
+                return False, f"hard-denied path: {target}"
         if rel in set(protected_tests):
             return (
                 False,

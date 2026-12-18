@@ -6,12 +6,11 @@ import argparse
 import json
 import shutil
 import sys
-from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 from .agents import get_agent, load_agents
-from .blackboard import connect, get_run_briefing, list_events
+from .blackboard import count_runs, get_run_briefing, list_events
 from .evals import run_eval_suite
 from .lessons import add_lesson, load_lessons, promote_lesson, prune_lessons
 from .ollama import list_models as list_ollama_models
@@ -74,35 +73,43 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--agent", default="auto")
     p_run.add_argument("--no-internet", action="store_true")
 
-    sub.add_parser("status").add_argument("run_id", nargs="?", default=None)
-    sub.add_parser("rollback").add_argument("run_id")
-    p_res = sub.add_parser("resume")
+    sub.add_parser("status", help="Print 60-second briefing").add_argument(
+        "run_id", nargs="?", default=None
+    )
+    sub.add_parser(
+        "rollback", help="Restore git state and remove worktrees"
+    ).add_argument("run_id")
+    p_res = sub.add_parser(
+        "resume", help="Resume a PAUSED run with a single-use receipt"
+    )
     p_res.add_argument("run_id")
     p_res.add_argument("--receipt", required=True)
 
-    p_par = sub.add_parser("parallel")
+    p_par = sub.add_parser(
+        "parallel", help="Run disjoint subtasks in parallel worktrees"
+    )
     p_par.add_argument("spec_json")
     p_par.add_argument("--cli", choices=clis, default="auto")
     p_par.add_argument("--sandbox", choices=["seatbelt", "microvm"], default="seatbelt")
 
-    p_les = sub.add_parser("lessons")
+    p_les = sub.add_parser("lessons", help="Manage .workrig/lessons.jsonl")
     p_les.add_argument(
         "action", nargs="?", choices=["list", "add", "prune", "promote"], default="list"
     )
     p_les.add_argument("arg", nargs="?", default="")
 
-    p_ag = sub.add_parser("agents")
+    p_ag = sub.add_parser("agents", help="List or inspect specialized sub-agents")
     p_ag.add_argument("action", nargs="?", choices=["list", "info"], default="list")
     p_ag.add_argument("name", nargs="?", default="")
 
-    sub.add_parser("doctor")
-    p_ev = sub.add_parser("eval")
+    sub.add_parser("doctor", help="Check CLIs, Ollama, skills, and DB health")
+    p_ev = sub.add_parser("eval", help="Run versioned eval corpus in isolated repos")
     p_ev.add_argument("--cli", choices=clis, default="auto")
     p_ev.add_argument("--category", default="")
     p_ev.add_argument("--limit", type=int, default=5)
     p_ev.add_argument("--dry-run", action="store_true")
 
-    p_q = sub.add_parser("queue")
+    p_q = sub.add_parser("queue", help="Manage SQLite durable task queue")
     p_q.add_argument(
         "action", nargs="?", choices=["list", "enqueue", "run-next"], default="list"
     )
@@ -166,8 +173,7 @@ def _cmd_agents(root: Path, ns: Any) -> int:
 
 def _cmd_doctor(root: Path) -> int:
     ollama_models = list_ollama_models()
-    with closing(connect(root)) as conn:
-        runs_count = conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
+    runs_count = count_runs(root)
     report = {
         "tools": {
             t: bool(shutil.which(t))

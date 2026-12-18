@@ -217,35 +217,68 @@ def append_event(
         )
 
 
+def _connect_ro(repo_root: Path) -> sqlite3.Connection | None:
+    p = repo_root / ".workrig" / "blackboard.db"
+    if not p.is_file():
+        return None
+    try:
+        conn = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5.0)
+        conn.row_factory = sqlite3.Row
+        return conn
+    except sqlite3.OperationalError:
+        return None
+
+
+def count_runs(repo_root: Path) -> int:
+    conn = _connect_ro(repo_root)
+    if not conn:
+        return 0
+    try:
+        with closing(conn):
+            return int(conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0])
+    except sqlite3.OperationalError:
+        return 0
+
+
 def list_events(repo_root: Path, run_id: str, limit: int = 100) -> list[dict[str, Any]]:
     """Return recent lifecycle events without exposing prompts or tool output."""
-    with closing(connect(repo_root)) as conn:
-        rows = conn.execute(
-            """SELECT id, run_id, subtask_id, phase, status, payload, created_at
-               FROM run_events WHERE run_id = ? ORDER BY id DESC LIMIT ?""",
-            (run_id, max(1, min(limit, 1000))),
-        ).fetchall()
-    return [
-        {**dict(row), "payload": json.loads(row["payload"])} for row in rows
-    ]
+    conn = _connect_ro(repo_root)
+    if not conn:
+        return []
+    try:
+        with closing(conn):
+            rows = conn.execute(
+                """SELECT id, run_id, subtask_id, phase, status, payload, created_at
+                   FROM run_events WHERE run_id = ? ORDER BY id DESC LIMIT ?""",
+                (run_id, max(1, min(limit, 1000))),
+            ).fetchall()
+        return [{**dict(row), "payload": json.loads(row["payload"])} for row in rows]
+    except sqlite3.OperationalError:
+        return []
 
 
 def get_run_briefing(
     repo_root: Path, run_id: str | None = None
 ) -> dict[str, Any] | None:
-    with closing(connect(repo_root)) as conn:
-        if run_id:
-            row = conn.execute(
-                "SELECT * FROM runs WHERE run_id = ?", (run_id,)
-            ).fetchone()
-        else:
-            row = conn.execute(
-                "SELECT * FROM runs ORDER BY updated_at DESC LIMIT 1"
-            ).fetchone()
-        if not row:
-            return None
-        subs = conn.execute(
-            "SELECT * FROM subtasks WHERE run_id = ? ORDER BY subtask_id",
-            (row["run_id"],),
-        ).fetchall()
-        return {"run": dict(row), "subtasks": [dict(s) for s in subs]}
+    conn = _connect_ro(repo_root)
+    if not conn:
+        return None
+    try:
+        with closing(conn):
+            if run_id:
+                row = conn.execute(
+                    "SELECT * FROM runs WHERE run_id = ?", (run_id,)
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT * FROM runs ORDER BY updated_at DESC LIMIT 1"
+                ).fetchone()
+            if not row:
+                return None
+            subs = conn.execute(
+                "SELECT * FROM subtasks WHERE run_id = ? ORDER BY subtask_id",
+                (row["run_id"],),
+            ).fetchall()
+            return {"run": dict(row), "subtasks": [dict(s) for s in subs]}
+    except sqlite3.OperationalError:
+        return None

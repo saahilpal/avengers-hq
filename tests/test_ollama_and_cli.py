@@ -150,14 +150,18 @@ class OllamaAndCliTests(unittest.TestCase):
         self.assertEqual(report["provider_usage_events"], 2)
 
         buf = io.StringIO()
-        with (
-            patch("workrig.cli.list_ollama_models", return_value=["qwen3.5:9b-nvfp4"]),
-            redirect_stdout(buf),
-        ):
-            rc = cli_main(["doctor"])
-        self.assertEqual(rc, 0)
-        doc = json.loads(buf.getvalue())
-        self.assertTrue(doc["ollama"]["reachable"])
+        with tempfile.TemporaryDirectory() as td_doc:
+            with (
+                patch("workrig.cli._repo_root", return_value=Path(td_doc)),
+                patch(
+                    "workrig.cli.list_ollama_models", return_value=["qwen3.5:9b-nvfp4"]
+                ),
+                redirect_stdout(buf),
+            ):
+                rc = cli_main(["doctor"])
+            self.assertEqual(rc, 0)
+            doc = json.loads(buf.getvalue())
+            self.assertTrue(doc["ollama"]["reachable"])
 
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)

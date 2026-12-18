@@ -64,9 +64,10 @@ class SpecializedAgentsTests(unittest.TestCase):
         }
         self.assertTrue(expected.issubset(set(agents.keys())))
         for ag in agents.values():
-            self.assertTrue(
-                ag.internet_access, f"{ag.name} must have internet_access=True"
-            )
+            if ag.name == "researcher":
+                self.assertTrue(ag.internet_access)
+            else:
+                self.assertFalse(ag.internet_access)
             self.assertIn("World-#1", ag.sota_directive)
 
         self.assertEqual(
@@ -98,10 +99,10 @@ class SpecializedAgentsTests(unittest.TestCase):
         )
         self.assertNotIn("--sandbox", agy_open)
 
-        codex_open = build_cli_command(
+        codex_sb = build_cli_command(
             "codex", "hi", sandbox="seatbelt", internet_access=True
         )
-        self.assertIn("danger-full-access", codex_open)
+        self.assertIn("workspace-write", codex_sb)
 
     def test_3_simple_lesson_reinforcement(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -145,9 +146,9 @@ class SpecializedAgentsTests(unittest.TestCase):
             )
             self.assertEqual(res["status"], "PASSED")
             self.assertEqual(res["agent"], "security")
-            self.assertTrue(res["internet_access"])
+            self.assertFalse(res["internet_access"])
             self.assertIn("Specialized Sub-Agent: security", captured[0])
-            self.assertIn("Internet Access: ENABLED", captured[0])
+            self.assertIn("Internet Access: RESTRICTED", captured[0])
 
     def test_5_cli_agents_and_parallel_routing(self) -> None:
         self.assertEqual(cli_main(["agents", "list"]), 0)
@@ -191,7 +192,7 @@ class SpecializedAgentsTests(unittest.TestCase):
             subs = {s["subtask_id"]: s for s in res["subtasks"]}
             self.assertEqual(subs["s1"]["agent"], "security")
             self.assertEqual(subs["s2"]["agent"], "database")
-            self.assertTrue(subs["s1"]["internet_access"])
+            self.assertFalse(subs["s1"]["internet_access"])
             self.assertTrue(
                 all(
                     isinstance(json.dumps(a.name), str)
