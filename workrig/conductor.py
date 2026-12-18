@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from .orchestrator import orchestrate_run
+from .queue import checkpoint, enqueue, finish
+from .runner import load_routes
 from .warroom import WarRoom
 
 AMPLIFICATION_VERSION = "1"
@@ -70,9 +72,12 @@ def conductor_reply(result: dict[str, Any]) -> str:
 
 
 def run_as_conductor(root: Path, goal: str, **kwargs: Any) -> dict[str, Any]:
-    spec = amplify_goal(goal)
-    squad = plan_squads(spec, review=bool(kwargs.get("review")))
+    plan = plan_as_conductor(root, goal, review=bool(kwargs.get("review")))
+    spec, squad = plan["amplified_spec"], plan["squad"]
+    task_id = enqueue(root, spec["refined_goal"], {"squad": squad})
+    checkpoint(root, task_id, {"phase": "conductor", "squad": squad})
     result = orchestrate_run(root, spec["refined_goal"], **kwargs)
+    finish(root, task_id, "passed" if result.get("status") == "PASSED" else "failed")
     room = WarRoom(root, result["run_id"])
     spec_id = room.artifact("spec", "conductor", spec)
     room.artifact("squad_plan", "conductor", {"roles": squad})
@@ -86,6 +91,14 @@ def run_as_conductor(root: Path, goal: str, **kwargs: Any) -> dict[str, Any]:
     room.artifact("skills_unloaded", "conductor", {"skills": loaded})
     result["conductor_reply"] = conductor_reply(result)
     return result
+
+
+def plan_as_conductor(root: Path, goal: str, *, review: bool = False) -> dict[str, Any]:
+    spec = amplify_goal(goal)
+    squad = plan_squads(spec, review=review)
+    rates = load_routes(root).get("tiers", {})
+    estimated_cost = sum(float(rates.get("fast", {}).get("usd_per_1k_tokens", 0.005)) for _ in squad)
+    return {"goal": goal, "amplified_spec": spec, "squad": squad, "estimated_usd": round(estimated_cost, 6)}
 
 
 def resolve_conflict(room: WarRoom, files: list[str], evidence: dict[str, Any]) -> str:

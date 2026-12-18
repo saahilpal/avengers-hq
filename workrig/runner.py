@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import time
@@ -63,9 +64,10 @@ def detect_cli_model(cli: str, configured: str = "", effort: str = "medium") -> 
     if configured:
         return configured
     if cli == "agy" and shutil.which("agy"):
-        p = subprocess.run(
-            ["agy", "models"], check=False, text=True, capture_output=True, timeout=10
-        )
+        try:
+            p = subprocess.run(["agy", "models"], check=False, text=True, capture_output=True, timeout=10)
+        except subprocess.TimeoutExpired:
+            return ""
         models = [
             ln.split("\t", 1)[0].strip() for ln in p.stdout.splitlines() if "\t" in ln
         ]
@@ -82,6 +84,12 @@ def detect_cli_model(cli: str, configured: str = "", effort: str = "medium") -> 
             except (OSError, tomllib.TOMLDecodeError):
                 return ""
     return ""
+
+
+def parse_usage(stdout: str, stderr: str) -> dict[str, int] | None:
+    text = f"{stdout}\n{stderr}"
+    match = re.search(r"(?:tokens used|total tokens)\s*[:\n ]+([0-9][0-9,]*)", text, re.IGNORECASE)
+    return {"total_tokens": int(match.group(1).replace(",", ""))} if match else None
 
 
 def write_claude_hook_settings(wt_dir: Path) -> Path:
@@ -241,6 +249,7 @@ def invoke_cli_subprocess(
             stderr=err,
             returncode=proc.returncode,
             elapsed_s=elapsed,
+            usage=parse_usage(out, err),
         )
     except subprocess.TimeoutExpired:
         kill_process_group(proc.pid)
@@ -261,6 +270,7 @@ def invoke_cli_subprocess(
             returncode=124,
             elapsed_s=round(time.time() - t0, 3),
             timed_out=True,
+            usage=parse_usage(out or "", err or ""),
         )
 
 
@@ -289,6 +299,9 @@ def run_cascade(
     tiers = routes.get("tiers", {})
     attempts: list[RunAttempt] = []
     rejected: list[str] = []
+    timeout_count = 0
+    fallback_cli: str | None = None
+    switched = False
 
     for tier in order:
         brief = get_run_briefing(repo_root, run_id)
@@ -307,10 +320,9 @@ def run_cascade(
                 )
             )
             break
-        tcfg = tiers.get(tier, {})
-        cli = resolve_available_cli(
-            cli_override if cli_override != "auto" else tcfg.get("cli", "auto")
-        ) or (str(tcfg.get("cli", "agy")) if runner_override else None)
+        tcfg = tiers.get("frontier" if tier == "fallback" else tier, {})
+        preferred_cli = fallback_cli if tier == "fallback" else (cli_override if cli_override != "auto" else tcfg.get("cli", "auto"))
+        cli = resolve_available_cli(preferred_cli) or (str(tcfg.get("cli", "agy")) if runner_override else None)
         if not cli:
             continue
         effort = str(tcfg.get("effort", "medium"))
@@ -388,6 +400,15 @@ def run_cascade(
         )
         if att.ok:
             break
+        if att.timed_out:
+            timeout_count += 1
+        if timeout_count >= 2 and not switched:
+            candidates = [candidate for candidate in ("claude", "codex", "agy") if candidate != cli and shutil.which(candidate)]
+            if candidates:
+                fallback_cli = candidates[0]
+                switched = True
+                order.append("fallback")
+                append_event(repo_root, run_id, "provider_switch", "fallback", {"from": cli, "to": fallback_cli, "reason": "two timeouts"}, subtask_id=subtask_id)
         err_snip = (att.stderr or att.stdout or "").strip()[:160].replace("\n", " ")
         rejected.append(
             f"{tier}/{cli}: exit={att.returncode} timeout={att.timed_out} {err_snip}"

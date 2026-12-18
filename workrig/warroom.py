@@ -83,5 +83,9 @@ class WarRoom:
             for table in ("runs", "subtasks", "scorecard", "run_events", "artifacts", "handoffs", "decisions", "agent_messages", "approvals"):
                 rows = conn.execute(f"SELECT * FROM {table} WHERE run_id = ? ORDER BY rowid DESC LIMIT 200", (self.run_id,)).fetchall()
                 out[table] = [dict(row) for row in rows]
+            costs = [float(row.get("usd", 0.0) or 0.0) for row in out.get("scorecard", [])]
+            events = out.get("run_events", [])
+            last_event = max((float(row.get("created_at", 0.0)) for row in events), default=0.0)
+            out["panel"] = {"agent_cost_usd": round(sum(costs), 6), "stuck": bool(last_event and time.time() - last_event > 60)}
             return out
 

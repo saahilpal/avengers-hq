@@ -63,7 +63,7 @@ usage source in the local SQLite blackboard.
 | Lower token waste | Deterministic routing, FTS5 skill retrieval, bounded context, fast→frontier cascade |
 | Evidence, not vibes | Fresh Ruff/tests, scorecards, lifecycle events, and optional diff-only review |
 
-Current benchmark baseline and measurement caveats are in [`AUDIT.md`](AUDIT.md).
+Current benchmark baseline and measurement caveats are in [`docs/AUDIT.md`](docs/AUDIT.md).
 The project does not claim real-provider success or billing numbers until a provider
 usage adapter and fixture eval corpus are enabled.
 
@@ -76,13 +76,13 @@ usage adapter and fixture eval corpus are enabled.
 - **Parallel review:** split genuinely disjoint work, merge only after ownership and
   deterministic verification checks, then request one diff-only critic.
 
-The reproducible 90-day plan is in [`ROADMAP.md`](ROADMAP.md).
+The reproducible 90-day plan is in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## Contributing and security
 
 Read [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a change. Report
 vulnerabilities privately using [`SECURITY.md`](SECURITY.md). Skills are reviewed
-and registered in [`SKILLS_REGISTRY.md`](SKILLS_REGISTRY.md); popularity alone is
+and registered in [`docs/SKILLS_REGISTRY.md`](docs/SKILLS_REGISTRY.md); popularity alone is
 not an approval signal.
 
 ## Verification

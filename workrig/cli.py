@@ -9,7 +9,8 @@ from pathlib import Path
 
 from .agents import get_agent, load_agents
 from .blackboard import get_run_briefing, list_events
-from .conductor import run_as_conductor
+from .conductor import plan_as_conductor, run_as_conductor
+from .doctor import doctor
 from .lessons import add_lesson, load_lessons, promote_lesson, prune_lessons
 from .orchestrator import orchestrate_parallel, resume_paused_run
 from .panel import serve_panel
@@ -73,6 +74,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Disable internet access for this sub-agent run",
     )
     p_run.add_argument("--json", action="store_true", help="Print the internal result instead of the Conductor reply")
+    p_run.add_argument("--plan-only", action="store_true", help="Show the refined plan without executing")
 
     p_st = sub.add_parser("status", help="Print 60-second briefing")
     p_st.add_argument("run_id", nargs="?", default=None)
@@ -116,10 +118,16 @@ def main(argv: list[str] | None = None) -> int:
     p_panel.add_argument("run_id", nargs="?", default=None)
     p_panel.add_argument("--port", type=int, default=8765)
 
+    sub.add_parser("doctor", help="Check configured provider CLIs with bounded pings")
+
     ns = ap.parse_args(argv)
     root = _repo_root()
 
     if ns.cmd == "run":
+        if ns.plan_only:
+            plan = plan_as_conductor(root, ns.goal, review=ns.review)
+            print(f"PLAN: {plan['goal']}\nSQUAD: {', '.join(plan['squad'])}\nESTIMATED_COST: ${plan['estimated_usd']:.4f}\nAMPLIFIED: {'yes' if not plan['amplified_spec']['skipped'] else 'skipped'}")
+            return 0
         res = run_as_conductor(
             root,
             ns.goal,
@@ -217,6 +225,10 @@ def main(argv: list[str] | None = None) -> int:
             print("Conductor: no run exists yet; run a task first.", file=sys.stderr)
             return 1
         serve_panel(root, brief["run"]["run_id"], ns.port)
+        return 0
+
+    if ns.cmd == "doctor":
+        print(json.dumps(doctor(root), indent=2))
         return 0
 
     return 1
