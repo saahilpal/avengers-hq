@@ -7,7 +7,8 @@ import json
 import sys
 from pathlib import Path
 
-from .blackboard import get_run_briefing
+from .agents import get_agent, load_agents
+from .blackboard import get_run_briefing, list_events
 from .lessons import add_lesson, load_lessons, promote_lesson, prune_lessons
 from .orchestrator import orchestrate_parallel, orchestrate_run, resume_paused_run
 from .worktree import git, rollback_run
@@ -34,6 +35,7 @@ def format_status_briefing(brief: dict | None) -> str:
         f"VERIFY_OUTPUT:\n{sub.get('verify_stdout', '(none)')[:600]}",
         f"REJECTED_APPROACHES: {sub.get('rejected_approaches', '[]')}",
         f"SPEND_USD: ${run.get('spend_usd', 0.0):.4f}",
+        f"EVENTS: {len(list_events(_repo_root(), run['run_id']))} lifecycle events (usage source recorded per attempt)",
         f"NEXT_DECISION: {run.get('next_decision', '')}",
     ]
     return "\n".join(lines)
@@ -58,6 +60,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_run.add_argument(
         "--unattended", action="store_true", help="Keep macOS awake with caffeinate -i"
+    )
+    p_run.add_argument(
+        "--agent", default="auto", help="Specialized sub-agent name or 'auto'"
+    )
+    p_run.add_argument(
+        "--no-internet",
+        action="store_true",
+        help="Disable internet access for this sub-agent run",
     )
 
     p_st = sub.add_parser("status", help="Print 60-second briefing")
@@ -91,6 +101,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_les.add_argument("arg", nargs="?", default="")
 
+    p_ag = sub.add_parser("agents", help="List specialized sub-agents")
+    p_ag.add_argument("action", nargs="?", choices=["list", "info"], default="list")
+    p_ag.add_argument("name", nargs="?", default="")
+
     ns = ap.parse_args(argv)
     root = _repo_root()
 
@@ -103,6 +117,8 @@ def main(argv: list[str] | None = None) -> int:
             cli=ns.cli,
             review=ns.review,
             unattended=ns.unattended,
+            agent=ns.agent,
+            internet=False if ns.no_internet else None,
         )
         print(json.dumps(res, indent=2))
         return 0 if res.get("status") == "PASSED" else 1
@@ -142,6 +158,41 @@ def main(argv: list[str] | None = None) -> int:
                 print("Usage: workrig lessons promote <id>", file=sys.stderr)
                 return 1
             print(json.dumps({"promoted": promote_lesson(root, ns.arg)}))
+        return 0
+
+    if ns.cmd == "agents":
+        if ns.action == "list":
+            ags = load_agents(root)
+            out = [
+                {
+                    "name": a.name,
+                    "role": a.role,
+                    "tier": a.preferred_tier,
+                    "internet": a.internet_access,
+                    "skills": list(a.skills),
+                }
+                for a in ags.values()
+            ]
+            print(json.dumps(out, indent=2))
+        elif ns.action == "info":
+            ag = get_agent(root, ns.name)
+            if not ag:
+                print(f"Unknown agent: {ns.name}", file=sys.stderr)
+                return 1
+            print(
+                json.dumps(
+                    {
+                        "name": ag.name,
+                        "role": ag.role,
+                        "domain": ag.domain,
+                        "preferred_tier": ag.preferred_tier,
+                        "internet_access": ag.internet_access,
+                        "skills": list(ag.skills),
+                        "system_prompt": ag.system_prompt,
+                    },
+                    indent=2,
+                )
+            )
         return 0
 
     return 1

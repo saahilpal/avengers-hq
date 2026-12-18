@@ -9,13 +9,19 @@
   "files": [
     "AGENTS.md",
     "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "AUDIT.md",
+    "DESIGN.md",
+    "RESEARCH.md",
+    "SKILLS_REGISTRY.md",
     "install.sh",
     "bin/workrig",
     "config/",
+    "evals/",
     "workrig/",
-    "hooks/safety_hook.py",
-    "scripts/",
-    "departments/",
     "skills/"
   ]
 }

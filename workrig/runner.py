@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .blackboard import (
+    append_event,
     get_run_briefing,
     record_scorecard,
     update_run,
@@ -35,6 +36,7 @@ class RunAttempt:
     returncode: int
     elapsed_s: float
     timed_out: bool = False
+    usage: dict[str, int] | None = None
 
 
 def load_routes(repo_root: Path | None = None) -> dict[str, Any]:
@@ -115,6 +117,7 @@ def build_cli_command(
     sandbox: str = "seatbelt",
     settings_path: Path | None = None,
     max_turns: int = 0,
+    internet_access: bool = False,
 ) -> list[str]:
     if cli == "agy":
         cmd = [
@@ -126,14 +129,18 @@ def build_cli_command(
             "--mode",
             "auto",
         ]
-        if sandbox == "seatbelt":
+        if sandbox == "seatbelt" and not internet_access:
             cmd.append("--sandbox")
         if model:
             cmd.extend(["--model", model])
         cmd.extend(["-p", prompt])
         return cmd
     if cli == "codex":
-        sb = "workspace-write" if sandbox == "seatbelt" else "danger-full-access"
+        sb = (
+            "danger-full-access"
+            if (sandbox != "seatbelt" or internet_access)
+            else "workspace-write"
+        )
         cmd = ["codex", "exec", "-s", sb, "-c", f'model_reasoning_effort="{effort}"']
         if model:
             cmd.extend(["-m", model])
@@ -187,11 +194,13 @@ def invoke_cli_subprocess(
     subtask_id: str = "st-01",
     max_turns: int = 0,
     cmd_override: list[str] | None = None,
+    internet_access: bool = False,
 ) -> RunAttempt:
     pol = load_policy(repo_root)
     env = build_clean_env(pol)
     env["WORKRIG_WORKTREE"] = str(wt_dir)
     env["WORKRIG_RUN_ID"] = run_id
+    env["WORKRIG_INTERNET_ACCESS"] = "1" if internet_access else "0"
     settings_path = write_claude_hook_settings(wt_dir) if cli == "claude" else None
     cmd = cmd_override or build_cli_command(
         cli,
@@ -201,6 +210,7 @@ def invoke_cli_subprocess(
         sandbox=sandbox,
         settings_path=settings_path,
         max_turns=max_turns,
+        internet_access=internet_access,
     )
     cmd = wrap_sandbox_and_unattended(
         cmd, sandbox=sandbox, unattended=unattended, wt_dir=wt_dir
@@ -259,11 +269,15 @@ def run_cascade(
     unattended: bool = False,
     subtask_id: str = "st-01",
     runner_override: Any = None,
+    internet_access: bool = False,
+    preferred_tier: str | None = None,
 ) -> list[RunAttempt]:
     """Cold-restart cascade: fast tier first; on timeout/failure, cold-restart on frontier."""
     routes = load_routes(repo_root)
     defaults = routes.get("defaults", {})
-    order = defaults.get("cascade_order", ["fast", "frontier"])
+    order = list(defaults.get("cascade_order", ["fast", "frontier"]))
+    if preferred_tier and preferred_tier in order:
+        order = [preferred_tier, *[t for t in order if t != preferred_tier]]
     hard_usd_cap = float(defaults.get("hard_usd_cap", 2.00))
     tiers = routes.get("tiers", {})
     attempts: list[RunAttempt] = []
@@ -321,10 +335,14 @@ def run_cascade(
                 unattended=unattended,
                 subtask_id=subtask_id,
                 max_turns=max_turns,
+                internet_access=internet_access,
             )
         att.tier = tier
         attempts.append(att)
         tokens = max(1, (len(prompt) + len(att.stdout)) // 4)
+        measurement_source = "provider" if att.usage else "heuristic"
+        if att.usage:
+            tokens = int(att.usage.get("total_tokens", tokens))
         rate = float(tcfg.get("usd_per_1k_tokens", 0.005))
         usd = round((tokens / 1000.0) * rate, 6)
         brief = get_run_briefing(repo_root, run_id)
@@ -339,6 +357,25 @@ def run_cascade(
             tokens=tokens,
             usd=usd,
             elapsed_s=att.elapsed_s,
+        )
+        append_event(
+            repo_root,
+            run_id,
+            "model_attempt",
+            "passed" if att.ok else "failed",
+            {
+                "attempt": len(attempts),
+                "tier": tier,
+                "cli": cli,
+                "model": att.model,
+                "tokens": tokens,
+                "measurement_source": measurement_source,
+                "usd_estimate": usd,
+                "elapsed_s": att.elapsed_s,
+                "returncode": att.returncode,
+                "timed_out": att.timed_out,
+            },
+            subtask_id=subtask_id,
         )
         if att.ok:
             break
