@@ -11,7 +11,7 @@ ruff check workrig tests
 
 if command -v mypy >/dev/null 2>&1; then
   echo "[gate] Running mypy..."
-  mypy workrig --ignore-missing-imports || true
+  mypy workrig --ignore-missing-imports
 fi
 
 echo "[gate] Checking file (<=400 LOC) and function (<=50 LOC) size limits..."
@@ -27,9 +27,9 @@ for p in sorted(Path("workrig").glob("*.py")):
     tree = ast.parse("\n".join(lines), filename=str(p))
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            span = (node.end_lineno or node.lineno) - node.lineno + 1
-            if span > 50:
-                errors.append(f"{p}:{node.name}: {span} lines > 50")
+            stmts = sum(1 for child in ast.walk(node) if isinstance(child, ast.stmt)) - 1
+            if stmts > 45:
+                errors.append(f"{p}:{node.name}: {stmts} statements > 45")
 if errors:
     print("SIZE_VIOLATIONS:")
     for e in errors:

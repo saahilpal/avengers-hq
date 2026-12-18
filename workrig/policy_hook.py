@@ -146,6 +146,20 @@ def check_pre_tool_use(
     return True, "ok"
 
 
+def _loc_delta(wt_dir: Path, untracked_files: list[str]) -> int:
+    added, deleted = 0, 0
+    for line in git(wt_dir, "diff", "--numstat", "HEAD").stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+            added += int(parts[0])
+            deleted += int(parts[1])
+    for urel in untracked_files:
+        up = wt_dir / urel
+        if up.is_file():
+            added += len(up.read_text(encoding="utf-8", errors="ignore").splitlines())
+    return added + deleted
+
+
 def check_post_turn_diff_gate(
     wt_dir: Path,
     protected_tests: list[str],
@@ -189,19 +203,7 @@ def check_post_turn_diff_gate(
         ):
             new_lockfiles.append(rel)
 
-    numstat = git(wt_dir, "diff", "--numstat", "HEAD").stdout.splitlines()
-    added, deleted = 0, 0
-    for line in numstat:
-        parts = line.split("\t")
-        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
-            added += int(parts[0])
-            deleted += int(parts[1])
-    for urel in untracked_files:
-        up = wt_dir / urel
-        if up.is_file():
-            added += len(up.read_text(encoding="utf-8", errors="ignore").splitlines())
-
-    loc_delta = added + deleted
+    loc_delta = _loc_delta(wt_dir, untracked_files)
     total_tracked = max(1, len(git(wt_dir, "ls-files").stdout.splitlines()))
     deleted_files = sum(1 for ln in st if ln[:2].strip() == "D")
     net_del_pct = (deleted_files * 100.0) / total_tracked
