@@ -26,12 +26,21 @@ def load_tasks(path: Path | None = None) -> list[EvalTask]:
     tasks: list[EvalTask] = []
     seen: set[str] = set()
     for item in raw:
-        if not isinstance(item, dict) or not all(item.get(key) for key in ("id", "category", "goal", "check")):
+        if not isinstance(item, dict) or not all(
+            item.get(key) for key in ("id", "category", "goal", "check")
+        ):
             raise ValueError("each eval task requires id, category, goal, and check")
         if item["id"] in seen:
             raise ValueError(f"duplicate eval id: {item['id']}")
         seen.add(item["id"])
-        tasks.append(EvalTask(str(item["id"]), str(item["category"]), str(item["goal"]), str(item["check"])))
+        tasks.append(
+            EvalTask(
+                str(item["id"]),
+                str(item["category"]),
+                str(item["goal"]),
+                str(item["check"]),
+            )
+        )
     return tasks
 
 
@@ -45,5 +54,118 @@ def run_check(worktree: Path, task: EvalTask) -> dict[str, Any]:
         capture_output=True,
         text=True,
     )
-    return {"passed": result.returncode == 0, "stdout": result.stdout[-4000:], "stderr": result.stderr[-4000:]}
+    return {
+        "passed": result.returncode == 0,
+        "stdout": result.stdout[-4000:],
+        "stderr": result.stderr[-4000:],
+    }
 
+
+def _init_eval_repo(repo_dir: Path) -> None:
+    for cmd in (
+        ["git", "init"],
+        ["git", "config", "user.email", "eval@workrig.local"],
+        ["git", "config", "user.name", "Workrig Eval"],
+    ):
+        subprocess.run(cmd, cwd=repo_dir, check=True, capture_output=True)
+    (repo_dir / "app.py").write_text(
+        "def add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8"
+    )
+    (repo_dir / "tests").mkdir(exist_ok=True)
+    (repo_dir / "tests" / "test_app.py").write_text(
+        "import unittest\n\nfrom app import add\n\n\nclass AppTest(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(add(1, 2), 3)\n",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        ["git", "add", "app.py", "tests/test_app.py"],
+        cwd=repo_dir,
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "commit", "-m", "init"], cwd=repo_dir, check=True, capture_output=True
+    )
+
+
+def _percentile(values: list[float], pct: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    idx = min(len(ordered) - 1, max(0, round((pct / 100.0) * (len(ordered) - 1))))
+    return round(ordered[idx], 3)
+
+
+def run_eval_suite(
+    *,
+    cli: str = "auto",
+    category: str = "",
+    limit: int = 5,
+    dry_run: bool = False,
+    runner_override: Any = None,
+) -> dict[str, Any]:
+    """Run a bounded slice of the eval corpus in isolated temp git repos and summarize metrics."""
+    import tempfile
+    import time
+
+    from .blackboard import list_events
+    from .orchestrator import orchestrate_run
+
+    tasks = load_tasks()
+    if category:
+        tasks = [t for t in tasks if t.category == category]
+    tasks = tasks[: max(1, limit)]
+
+    if dry_run:
+        return {
+            "dry_run": True,
+            "total": len(tasks),
+            "tasks": [
+                {"id": t.id, "category": t.category, "check": t.check} for t in tasks
+            ],
+        }
+
+    results: list[dict[str, Any]] = []
+    latencies: list[float] = []
+    total_tokens = 0
+    provider_events = 0
+
+    for task in tasks:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            _init_eval_repo(repo)
+            t0 = time.time()
+            res = orchestrate_run(
+                repo, task.goal, cli=cli, runner_override=runner_override
+            )
+            elapsed = round(time.time() - t0, 3)
+            latencies.append(elapsed)
+            events = list_events(repo, res["run_id"])
+            for ev in events:
+                if ev["phase"] == "model_attempt":
+                    payload = ev["payload"]
+                    total_tokens += int(payload.get("tokens", 0))
+                    if payload.get("measurement_source") == "provider":
+                        provider_events += 1
+            results.append(
+                {
+                    "id": task.id,
+                    "category": task.category,
+                    "status": res["status"],
+                    "passed": res["status"] == "PASSED",
+                    "elapsed_s": elapsed,
+                }
+            )
+
+    passed = sum(1 for r in results if r["passed"])
+    return {
+        "dry_run": False,
+        "cli": cli,
+        "total": len(results),
+        "passed": passed,
+        "pass_rate": round(passed / len(results), 3) if results else 0.0,
+        "p50_latency_s": _percentile(latencies, 50),
+        "p95_latency_s": _percentile(latencies, 95),
+        "total_tokens": total_tokens,
+        "provider_usage_events": provider_events,
+        "results": results,
+    }

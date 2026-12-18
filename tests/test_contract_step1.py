@@ -1,0 +1,201 @@
+"""Step 1 Contract Tests: characterization of working invariants + regression tests for defects."""
+
+from __future__ import annotations
+
+import io
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from workrig.blackboard import get_run_briefing
+from workrig.cli import main as cli_main
+from workrig.orchestrator import orchestrate_run
+from workrig.policy_hook import build_clean_env, load_policy
+from workrig.runner import RunAttempt
+from workrig.tools import ToolError, ToolSpec, default_registry
+from workrig.worktree import rollback_run
+
+
+def _init_repo(tmp: Path) -> None:
+    for cmd in (
+        ["git", "init"],
+        ["git", "config", "user.email", "contract@workrig.local"],
+        ["git", "config", "user.name", "Contract"],
+    ):
+        subprocess.run(cmd, cwd=tmp, check=True, capture_output=True)
+    (tmp / "app.py").write_text(
+        "def add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8"
+    )
+    (tmp / "tests").mkdir(exist_ok=True)
+    (tmp / "tests" / "test_app.py").write_text(
+        "import unittest\n\nfrom app import add\n\n\nclass T(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(add(1, 2), 3)\n",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        ["git", "add", "app.py", "tests/test_app.py"],
+        cwd=tmp,
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "commit", "-m", "init"], cwd=tmp, check=True, capture_output=True
+    )
+
+
+class Step1ContractTests(unittest.TestCase):
+    # --- Characterization tests (working behaviors locked before rewrite) ---
+
+    def test_env_stripping_removes_secrets(self) -> None:
+        with patch.dict(
+            os.environ,
+            {
+                "AWS_SECRET_ACCESS_KEY": "secret",
+                "OPENAI_API_KEY": "sk-123",
+                "PATH": "/usr/bin",
+            },
+        ):
+            env = build_clean_env(load_policy(ROOT))
+        self.assertNotIn("AWS_SECRET_ACCESS_KEY", env)
+        self.assertNotIn("OPENAI_API_KEY", env)
+        self.assertIn("PATH", env)
+
+    def test_path_traversal_and_credential_paths_denied(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / ".env").write_text("SECRET=1\n", encoding="utf-8")
+            reg = default_registry(root, {"read", "write"})
+            self.assertEqual(
+                reg.call("read_file", {"path": "../etc/passwd"})["error"]["code"],
+                "PATH_DENIED",
+            )
+            self.assertEqual(
+                reg.call("read_file", {"path": ".env"})["error"]["code"],
+                "POLICY_DENIED",
+            )
+
+    def test_tool_timeout_returns_structured_error(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            reg = default_registry(Path(td), {"read", "write"})
+            res = reg.call(
+                "shell", {"command": "python3 -c 'import time; time.sleep(0.2)'"}
+            )
+            # Fast command passes; verify ToolError TIMEOUT shape via ToolRegistry
+            self.assertTrue(res["ok"])
+            reg.register(
+                ToolSpec(
+                    "hang",
+                    {"type": "object"},
+                    lambda _: (_ for _ in ()).throw(ToolError("TIMEOUT", "timed out")),
+                    frozenset({"read"}),
+                )
+            )
+            self.assertEqual(reg.call("hang", {})["error"]["code"], "TIMEOUT")
+
+    def test_worktree_isolation_and_rollback(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            _init_repo(repo)
+            pre_head = subprocess.run(
+                ["git", "rev-parse", "HEAD"],
+                cwd=repo,
+                check=True,
+                text=True,
+                capture_output=True,
+            ).stdout.strip()
+
+            def edit_runner(**kw: object) -> RunAttempt:
+                # Modify inside worktree via orchestrate_run's worktree
+                return RunAttempt(
+                    ok=True,
+                    tier="fast",
+                    cli="ollama",
+                    model="m",
+                    stdout="done",
+                    stderr="",
+                    returncode=0,
+                    elapsed_s=0.01,
+                )
+
+            res = orchestrate_run(
+                repo, "Add helper", cli="ollama", runner_override=edit_runner
+            )
+            wt = Path(res["worktree"])
+            self.assertTrue(wt.exists())
+            rb = rollback_run(repo, res["run_id"])
+            self.assertEqual(rb["run_id"], res["run_id"])
+            self.assertFalse(wt.exists())
+            post_head = subprocess.run(
+                ["git", "rev-parse", "HEAD"],
+                cwd=repo,
+                check=True,
+                text=True,
+                capture_output=True,
+            ).stdout.strip()
+            self.assertEqual(pre_head, post_head)
+
+    # --- Defect regression tests (Step 1: lock expected behavior) ---
+
+    def test_noop_run_must_not_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            _init_repo(repo)
+
+            def noop_runner(**_: object) -> RunAttempt:
+                return RunAttempt(
+                    ok=True,
+                    tier="fast",
+                    cli="ollama",
+                    model="m",
+                    stdout="nothing changed",
+                    stderr="",
+                    returncode=0,
+                    elapsed_s=0.01,
+                )
+
+            res = orchestrate_run(
+                repo, "Add multiply function", cli="ollama", runner_override=noop_runner
+            )
+            self.assertNotEqual(res["status"], "PASSED")
+            self.assertIn(res["status"], ("NO_CHANGE", "FAILED"))
+
+    def test_unknown_rollback_returns_clean_cli_error(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            _init_repo(repo)
+            out, err = io.StringIO(), io.StringIO()
+            with (
+                patch("workrig.cli._repo_root", return_value=repo),
+                redirect_stdout(out),
+                redirect_stderr(err),
+            ):
+                rc = cli_main(["rollback", "wr-doesnotexist"])
+            self.assertNotEqual(rc, 0)
+            self.assertIn("Unknown run_id", err.getvalue() + out.getvalue())
+
+    def test_runner_exception_sets_terminal_failed_state(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            _init_repo(repo)
+
+            def crashing_runner(**_: object) -> RunAttempt:
+                raise RuntimeError("boom")
+
+            res = orchestrate_run(
+                repo, "Crash test", cli="ollama", runner_override=crashing_runner
+            )
+            self.assertEqual(res["status"], "FAILED")
+            brief = get_run_briefing(repo, res["run_id"])
+            self.assertIsNotNone(brief)
+            self.assertEqual(brief["run"]["status"], "FAILED")
+
+
+if __name__ == "__main__":
+    unittest.main()

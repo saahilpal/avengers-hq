@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
+import re
 import shlex
+import shutil
 import subprocess
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any
 
@@ -104,41 +108,346 @@ class ToolRegistry:
             return ToolError("TOOL_FAILED", str(exc), retryable=False).as_dict()
         return ToolError("TOOL_FAILED", "exhausted retries").as_dict()
 
-    def call_many(self, calls: list[tuple[str, dict[str, Any]]], workers: int = 4) -> list[dict[str, Any]]:
+    def call_many(
+        self, calls: list[tuple[str, dict[str, Any]]], workers: int = 4
+    ) -> list[dict[str, Any]]:
         if len(calls) < 2:
             return [self.call(*calls[0])] if calls else []
         with ThreadPoolExecutor(max_workers=max(1, min(workers, len(calls)))) as pool:
             return list(pool.map(lambda call: self.call(*call), calls))
 
 
-def sandboxed_shell(workspace: Path, command: str, timeout_s: float = 10.0) -> dict[str, Any]:
+_SHELL_META_RE = re.compile(r"[;&|><`$]")
+
+
+def sandboxed_shell(
+    workspace: Path,
+    command: str,
+    timeout_s: float = 10.0,
+    deny_cmds: tuple[str, ...] = (),
+) -> dict[str, Any]:
     """Run an argv-only command inside the workspace with a scrubbed environment."""
+    if _SHELL_META_RE.search(command):
+        return ToolError(
+            "INVALID_INPUT", "shell metacharacters are not allowed"
+        ).as_dict()
+    norm = re.sub(r"\s+", " ", command).strip()
+    if any(d in norm for d in deny_cmds):
+        return ToolError(
+            "POLICY_DENIED", f"command matches deny rule: {norm}"
+        ).as_dict()
     try:
         argv = shlex.split(command)
     except ValueError as exc:
         return ToolError("INVALID_INPUT", str(exc)).as_dict()
-    if not argv or any(token in {";", "&&", "||", "|", ">", "<", "`"} for token in argv):
-        return ToolError("INVALID_INPUT", "shell metacharacters are not allowed").as_dict()
+    if not argv:
+        return ToolError("INVALID_INPUT", "empty command").as_dict()
     root = workspace.resolve()
-    env = {key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL", "TMPDIR") if key in os.environ}
+    env = {
+        key: os.environ[key]
+        for key in ("PATH", "LANG", "LC_ALL", "TMPDIR")
+        if key in os.environ
+    }
     try:
-        proc = subprocess.run(argv, check=False, cwd=root, env=env, capture_output=True, text=True, timeout=timeout_s)
+        proc = subprocess.run(
+            argv,
+            check=False,
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+        )
     except subprocess.TimeoutExpired:
-        return ToolError("TIMEOUT", f"command exceeded {timeout_s}s", retryable=True).as_dict()
-    return {"ok": proc.returncode == 0, "result": {"returncode": proc.returncode, "stdout": proc.stdout[-4000:], "stderr": proc.stderr[-4000:]}}
+        return ToolError(
+            "TIMEOUT", f"command exceeded {timeout_s}s", retryable=True
+        ).as_dict()
+    return {
+        "ok": proc.returncode == 0,
+        "result": {
+            "returncode": proc.returncode,
+            "stdout": proc.stdout[-4000:],
+            "stderr": proc.stderr[-4000:],
+        },
+    }
 
 
-def _safe_path(workspace: Path, relative: str) -> Path:
+def _safe_path(
+    workspace: Path,
+    relative: str,
+    *,
+    deny_globs: tuple[str, ...] = (),
+    protected_paths: set[str] | None = None,
+    for_write: bool = False,
+) -> Path:
     root = workspace.resolve()
     target = (root / relative).resolve()
     if target != root and root not in target.parents:
         raise ToolError("PATH_DENIED", relative)
+    rel = target.relative_to(root).as_posix()
+    if any(fnmatch(rel, g) or fnmatch(target.name, g) for g in deny_globs):
+        raise ToolError("POLICY_DENIED", f"hard-denied path: {rel}")
+    if for_write and protected_paths and rel in protected_paths:
+        raise ToolError("PROTECTED_TEST", f"cannot modify protected test: {rel}")
     return target
 
 
-def default_registry(workspace: Path, allowed_permissions: set[str] | None = None) -> ToolRegistry:
-    registry = ToolRegistry(allowed_permissions or {"read", "write"})
-    registry.register(ToolSpec("read_file", {"type": "object", "required": ["path"], "additionalProperties": False, "properties": {"path": {"type": "string"}}}, lambda a: _safe_path(workspace, a["path"]).read_text(encoding="utf-8"), frozenset({"read"})))
-    registry.register(ToolSpec("shell", {"type": "object", "required": ["command"], "additionalProperties": False, "properties": {"command": {"type": "string"}}}, lambda a: sandboxed_shell(workspace, a["command"]), frozenset({"read", "write"}), timeout_s=10))
-    return registry
+def line_hash(line: str) -> str:
+    """Short 3-hex-char content tag for hashline edits."""
+    return hashlib.sha1(line.encode("utf-8", errors="ignore")).hexdigest()[:3]
 
+
+def format_hashline(text: str, start_line: int = 1, end_line: int | None = None) -> str:
+    lines = text.splitlines()
+    lo = max(1, start_line)
+    hi = (
+        min(len(lines), end_line) if end_line is not None else min(len(lines), lo + 199)
+    )
+    return "\n".join(
+        f"{i}:{line_hash(lines[i - 1])}|{lines[i - 1]}" for i in range(lo, hi + 1)
+    )
+
+
+def apply_hashline_edit(
+    path: Path,
+    start_line: int,
+    end_line: int,
+    expected_hashes: list[str],
+    replacement: str,
+) -> dict[str, Any]:
+    """Replace lines [start_line, end_line] only if every line's content hash matches."""
+    if not path.is_file():
+        raise ToolError("NOT_FOUND", f"file not found: {path.name}")
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if start_line < 1 or end_line < start_line or end_line > len(lines):
+        raise ToolError(
+            "INVALID_RANGE",
+            f"range {start_line}-{end_line} out of bounds (1-{len(lines)})",
+        )
+    actual = [line_hash(lines[i - 1]) for i in range(start_line, end_line + 1)]
+    if expected_hashes and actual != expected_hashes:
+        raise ToolError(
+            "HASH_MISMATCH",
+            f"stale hashes: expected {expected_hashes}, actual {actual}",
+        )
+    rep_lines = replacement.splitlines() if replacement else []
+    updated = lines[: start_line - 1] + rep_lines + lines[end_line:]
+    path.write_text("\n".join(updated) + ("\n" if updated else ""), encoding="utf-8")
+    return {
+        "path": path.name,
+        "replaced_lines": end_line - start_line + 1,
+        "new_line_count": len(updated),
+    }
+
+
+def _list_files(workspace: Path, subdir: str = ".", limit: int = 100) -> list[str]:
+    base = _safe_path(workspace, subdir)
+    if not base.is_dir():
+        return []
+    root = workspace.resolve()
+    out: list[str] = []
+    for p in sorted(base.rglob("*")):
+        if not p.is_file():
+            continue
+        rel = p.resolve().relative_to(root).as_posix()
+        if any(
+            part in {".git", ".workrig", ".worktrees", "__pycache__", "node_modules"}
+            for part in p.parts
+        ):
+            continue
+        out.append(rel)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _rg_search(workspace: Path, pattern: str, max_hits: int = 30) -> list[str]:
+    if not shutil.which("rg"):
+        return []
+    p = subprocess.run(
+        [
+            "rg",
+            "-n",
+            "--no-heading",
+            "--max-count",
+            str(max_hits),
+            "--glob",
+            "!.git",
+            "--glob",
+            "!.workrig",
+            "--",
+            pattern,
+            str(workspace.resolve()),
+        ],
+        check=False,
+        text=True,
+        capture_output=True,
+        timeout=10,
+    )
+    root = workspace.resolve()
+    hits: list[str] = []
+    for ln in p.stdout.splitlines()[:max_hits]:
+        parts = ln.split(":", 2)
+        if len(parts) == 3:
+            try:
+                rel = Path(parts[0]).resolve().relative_to(root).as_posix()
+                hits.append(f"{rel}:{parts[1]}:{parts[2][:160]}")
+            except ValueError:
+                continue
+    return hits
+
+
+def default_registry(
+    workspace: Path,
+    allowed_permissions: set[str] | None = None,
+    *,
+    protected_tests: list[str] | None = None,
+    deny_globs: tuple[str, ...] = (".env", ".env.*", ".workrig/**"),
+    deny_cmds: tuple[str, ...] = (
+        "--no-verify",
+        "git push --force",
+        "git reset --hard",
+        "rm -rf /",
+    ),
+) -> ToolRegistry:
+    registry = ToolRegistry(allowed_permissions or {"read", "write"})
+    prot = set(protected_tests or [])
+
+    def _read(a: dict[str, Any]) -> str:
+        p = _safe_path(workspace, a["path"], deny_globs=deny_globs)
+        txt = p.read_text(encoding="utf-8")
+        if a.get("hashline"):
+            return format_hashline(txt, int(a.get("start_line", 1)), a.get("end_line"))
+        return txt
+
+    def _write(a: dict[str, Any]) -> dict[str, Any]:
+        p = _safe_path(
+            workspace,
+            a["path"],
+            deny_globs=deny_globs,
+            protected_paths=prot,
+            for_write=True,
+        )
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(a["content"], encoding="utf-8")
+        return {"path": a["path"], "bytes": len(a["content"].encode("utf-8"))}
+
+    def _edit(a: dict[str, Any]) -> dict[str, Any]:
+        p = _safe_path(
+            workspace,
+            a["path"],
+            deny_globs=deny_globs,
+            protected_paths=prot,
+            for_write=True,
+        )
+        return apply_hashline_edit(
+            p,
+            int(a["start_line"]),
+            int(a["end_line"]),
+            list(a.get("expected_hashes", [])),
+            str(a["replacement"]),
+        )
+
+    registry.register(
+        ToolSpec(
+            "read_file",
+            {
+                "type": "object",
+                "required": ["path"],
+                "additionalProperties": False,
+                "properties": {
+                    "path": {"type": "string"},
+                    "hashline": {"type": "boolean"},
+                    "start_line": {"type": "integer"},
+                    "end_line": {"type": "integer"},
+                },
+            },
+            _read,
+            frozenset({"read"}),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            "write_file",
+            {
+                "type": "object",
+                "required": ["path", "content"],
+                "additionalProperties": False,
+                "properties": {
+                    "path": {"type": "string"},
+                    "content": {"type": "string"},
+                },
+            },
+            _write,
+            frozenset({"write"}),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            "hashline_edit",
+            {
+                "type": "object",
+                "required": ["path", "start_line", "end_line", "replacement"],
+                "additionalProperties": False,
+                "properties": {
+                    "path": {"type": "string"},
+                    "start_line": {"type": "integer"},
+                    "end_line": {"type": "integer"},
+                    "expected_hashes": {"type": "array", "items": {"type": "string"}},
+                    "replacement": {"type": "string"},
+                },
+            },
+            _edit,
+            frozenset({"write"}),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            "list_files",
+            {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "path": {"type": "string"},
+                    "limit": {"type": "integer"},
+                },
+            },
+            lambda a: _list_files(
+                workspace, str(a.get("path", ".")), int(a.get("limit", 100))
+            ),
+            frozenset({"read"}),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            "rg_search",
+            {
+                "type": "object",
+                "required": ["pattern"],
+                "additionalProperties": False,
+                "properties": {
+                    "pattern": {"type": "string"},
+                    "max_hits": {"type": "integer"},
+                },
+            },
+            lambda a: _rg_search(
+                workspace, str(a["pattern"]), int(a.get("max_hits", 30))
+            ),
+            frozenset({"read"}),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            "shell",
+            {
+                "type": "object",
+                "required": ["command"],
+                "additionalProperties": False,
+                "properties": {"command": {"type": "string"}},
+            },
+            lambda a: sandboxed_shell(workspace, a["command"], deny_cmds=deny_cmds),
+            frozenset({"read", "write"}),
+            timeout_s=10,
+        )
+    )
+    return registry

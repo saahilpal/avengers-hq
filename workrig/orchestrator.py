@@ -16,7 +16,13 @@ from .agents import (
     render_agent_preamble,
     select_agent,
 )
-from .blackboard import create_run, get_run_briefing, update_run, upsert_subtask
+from .blackboard import (
+    append_event,
+    create_run,
+    get_run_briefing,
+    update_run,
+    upsert_subtask,
+)
 from .context_slice import build_context_slice
 from .lessons import add_lesson, reinforce_lesson, search_lessons
 from .policy_hook import (
@@ -28,6 +34,7 @@ from .policy_hook import (
     strip_untrusted_repo_configs,
     wrap_untrusted,
 )
+from .roles import validate_handoff
 from .runner import load_routes, run_cascade, run_cross_model_review
 from .token_budget import Budget, fit_prompt
 from .worktree import create_pre_ref, create_worktree, git, shadow_snapshot
@@ -269,6 +276,14 @@ def orchestrate_run(
     chosen_agent = select_agent(repo_root, goal, explicit=agent)
     net_enabled = chosen_agent.internet_access if internet is None else internet
     agent_preamble = render_agent_preamble(chosen_agent, internet_enabled=net_enabled)
+    router_contract = {
+        "agent": chosen_agent.name,
+        "confidence": 1.0 if agent != "auto" else 0.8,
+    }
+    validate_handoff("router", router_contract)
+    append_event(
+        repo_root, run_id, "routing", "passed", router_contract, subtask_id=subtask_id
+    )
 
     wt_dir = create_worktree(repo_root, run_id, subtask_id)
     strip_untrusted_repo_configs(wt_dir, load_policy(repo_root))
@@ -345,6 +360,14 @@ def orchestrate_run(
         protected_tests,
         load_policy(repo_root),
         approved_receipt=approved_receipt,
+    )
+    append_event(
+        repo_root,
+        run_id,
+        "policy_gate",
+        "passed" if ok_gate else "blocked",
+        {"message": gate_msg, "metrics": metrics},
+        subtask_id=subtask_id,
     )
     if not ok_gate:
         status = "PAUSED" if gate_msg.startswith("PAUSE_BEFORE") else "FAILED"
@@ -446,6 +469,41 @@ def orchestrate_run(
     # remains failed.
     model_exit_warning = bool(not last.ok and v_ok and metrics["files"] > 0)
     final_status = "PASSED" if (v_ok and (last.ok or model_exit_warning)) else "FAILED"
+    exec_contract = {
+        "status": "passed" if final_status == "PASSED" else "blocked",
+        "files_changed": [
+            ln[3:].strip()
+            for ln in git(wt_dir, "status", "--porcelain").stdout.splitlines()
+            if ln.strip()
+        ],
+    }
+    validate_handoff("executor", exec_contract)
+    append_event(
+        repo_root,
+        run_id,
+        "verify",
+        "passed" if v_ok else "failed",
+        {
+            "model_exit_warning": model_exit_warning,
+            "files": metrics.get("files", 0),
+            "loc_delta": metrics.get("loc_delta", 0),
+        },
+        subtask_id=subtask_id,
+    )
+    if rev_res["reviewed"]:
+        rev_contract = {
+            "approved": bool(rev_res["approved"]),
+            "findings": [rev_res["notes"]] if rev_res["notes"] else [],
+        }
+        validate_handoff("reviewer", rev_contract)
+        append_event(
+            repo_root,
+            run_id,
+            "review",
+            "passed" if rev_res["approved"] else "failed",
+            rev_contract,
+            subtask_id=subtask_id,
+        )
     if final_status == "FAILED":
         add_lesson(
             repo_root,

@@ -17,6 +17,9 @@ from .blackboard import (
     update_run,
     update_subtask_pgid,
 )
+from .ollama import list_models as list_ollama_models
+from .ollama import pick_default_model as pick_ollama_model
+from .ollama import run_ollama_agent
 from .policy_hook import build_clean_env, load_policy, wrap_untrusted
 from .worktree import kill_process_group
 
@@ -50,11 +53,15 @@ def load_routes(repo_root: Path | None = None) -> dict[str, Any]:
 
 
 def resolve_available_cli(preferred: str) -> str | None:
+    if preferred == "ollama":
+        return "ollama" if list_ollama_models() else None
     if preferred != "auto" and shutil.which(preferred):
         return preferred
     for cand in ("agy", "codex", "claude"):
         if shutil.which(cand):
             return cand
+    if preferred == "auto" and list_ollama_models():
+        return "ollama"
     return None
 
 
@@ -62,6 +69,8 @@ def detect_cli_model(cli: str, configured: str = "", effort: str = "medium") -> 
     """Detect a valid installed model for the CLI instead of hardcoding stale names."""
     if configured:
         return configured
+    if cli == "ollama":
+        return pick_ollama_model(list_ollama_models(), effort=effort)
     if cli == "agy" and shutil.which("agy"):
         p = subprocess.run(
             ["agy", "models"], check=False, text=True, capture_output=True, timeout=10
@@ -196,6 +205,37 @@ def invoke_cli_subprocess(
     cmd_override: list[str] | None = None,
     internet_access: bool = False,
 ) -> RunAttempt:
+    if cli == "ollama" and not cmd_override:
+        import json
+
+        prot_file = wt_dir / ".workrig-protected-tests.json"
+        prot = (
+            json.loads(prot_file.read_text(encoding="utf-8"))
+            if prot_file.is_file()
+            else []
+        )
+        res = run_ollama_agent(
+            repo_root,
+            wt_dir,
+            prompt,
+            model=model,
+            effort=effort,
+            timeout_s=timeout_s,
+            max_turns=max_turns or 8,
+            protected_tests=prot,
+            allow_writes=True,
+        )
+        return RunAttempt(
+            ok=bool(res["ok"]),
+            tier="",
+            cli="ollama",
+            model=str(res["model"]),
+            stdout=str(res["stdout"]),
+            stderr=str(res["stderr"]),
+            returncode=int(res["returncode"]),
+            elapsed_s=float(res["elapsed_s"]),
+            usage=res.get("usage"),
+        )
     pol = load_policy(repo_root)
     env = build_clean_env(pol)
     env["WORKRIG_WORKTREE"] = str(wt_dir)
@@ -343,7 +383,7 @@ def run_cascade(
         measurement_source = "provider" if att.usage else "heuristic"
         if att.usage:
             tokens = int(att.usage.get("total_tokens", tokens))
-        rate = float(tcfg.get("usd_per_1k_tokens", 0.005))
+        rate = 0.0 if cli == "ollama" else float(tcfg.get("usd_per_1k_tokens", 0.005))
         usd = round((tokens / 1000.0) * rate, 6)
         brief = get_run_briefing(repo_root, run_id)
         prev_spend = float(brief["run"].get("spend_usd", 0.0)) if brief else 0.0

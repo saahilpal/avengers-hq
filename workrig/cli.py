@@ -8,9 +8,21 @@ import sys
 from pathlib import Path
 
 from .agents import get_agent, load_agents
-from .blackboard import get_run_briefing, list_events
+from .blackboard import connect, get_run_briefing, list_events
+from .evals import run_eval_suite
 from .lessons import add_lesson, load_lessons, promote_lesson, prune_lessons
-from .orchestrator import orchestrate_parallel, orchestrate_run, resume_paused_run
+from .ollama import list_models as list_ollama_models
+from .orchestrator import (
+    audit_skills,
+    orchestrate_parallel,
+    orchestrate_run,
+    resume_paused_run,
+)
+from .queue import claim as queue_claim
+from .queue import enqueue as queue_enqueue
+from .queue import finish as queue_finish
+from .queue import list_queue
+from .skill_audit import audit_skills as audit_skill_supply_chain
 from .worktree import git, rollback_run
 
 
@@ -53,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--mode", choices=["auto", "heavy", "minimal"], default="auto")
     p_run.add_argument("--sandbox", choices=["seatbelt", "microvm"], default="seatbelt")
     p_run.add_argument(
-        "--cli", choices=["auto", "agy", "claude", "codex"], default="auto"
+        "--cli", choices=["auto", "agy", "claude", "codex", "ollama"], default="auto"
     )
     p_run.add_argument(
         "--review", action="store_true", help="Force R=1 cross-model diff review"
@@ -91,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
         "spec_json", help="Path to JSON array of {subtask_id, goal, owned_files}"
     )
     p_par.add_argument(
-        "--cli", choices=["auto", "agy", "claude", "codex"], default="auto"
+        "--cli", choices=["auto", "agy", "claude", "codex", "ollama"], default="auto"
     )
     p_par.add_argument("--sandbox", choices=["seatbelt", "microvm"], default="seatbelt")
 
@@ -104,6 +116,25 @@ def main(argv: list[str] | None = None) -> int:
     p_ag = sub.add_parser("agents", help="List specialized sub-agents")
     p_ag.add_argument("action", nargs="?", choices=["list", "info"], default="list")
     p_ag.add_argument("name", nargs="?", default="")
+
+    sub.add_parser("doctor", help="Check CLIs, Ollama, skills, policy, and DB health")
+
+    p_ev = sub.add_parser("eval", help="Run versioned eval corpus in isolated repos")
+    p_ev.add_argument(
+        "--cli", choices=["auto", "agy", "claude", "codex", "ollama"], default="auto"
+    )
+    p_ev.add_argument("--category", default="")
+    p_ev.add_argument("--limit", type=int, default=5)
+    p_ev.add_argument("--dry-run", action="store_true")
+
+    p_q = sub.add_parser("queue", help="Manage SQLite durable task queue")
+    p_q.add_argument(
+        "action", nargs="?", choices=["list", "enqueue", "run-next"], default="list"
+    )
+    p_q.add_argument("goal", nargs="?", default="")
+    p_q.add_argument(
+        "--cli", choices=["auto", "agy", "claude", "codex", "ollama"], default="auto"
+    )
 
     ns = ap.parse_args(argv)
     root = _repo_root()
@@ -194,6 +225,74 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
         return 0
+
+    if ns.cmd == "doctor":
+        import shutil
+        from contextlib import closing
+
+        ollama_models = list_ollama_models()
+        skill_issues = audit_skills()
+        supply_findings = [
+            s.name
+            for s in audit_skill_supply_chain(root)
+            if s.duplicate or s.secret_access
+        ]
+        with closing(connect(root)) as conn:
+            runs_count = conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
+        report = {
+            "tools": {
+                t: bool(shutil.which(t))
+                for t in ("git", "python3", "ruff", "rg", "agy", "codex", "claude")
+            },
+            "ollama": {"reachable": bool(ollama_models), "models": ollama_models},
+            "skills": {
+                "line_or_frontmatter_issues": skill_issues,
+                "supply_chain_flags": supply_findings,
+            },
+            "blackboard_runs": runs_count,
+        }
+        print(json.dumps(report, indent=2))
+        return 0
+
+    if ns.cmd == "eval":
+        res = run_eval_suite(
+            cli=ns.cli, category=ns.category, limit=ns.limit, dry_run=ns.dry_run
+        )
+        print(json.dumps(res, indent=2))
+        return (
+            0
+            if res.get("dry_run") or res.get("passed", 0) == res.get("total", 0)
+            else 1
+        )
+
+    if ns.cmd == "queue":
+        if ns.action == "list":
+            print(json.dumps(list_queue(root), indent=2))
+            return 0
+        if ns.action == "enqueue":
+            if not ns.goal:
+                print("Usage: workrig queue enqueue <goal>", file=sys.stderr)
+                return 1
+            print(
+                json.dumps(
+                    {"task_id": queue_enqueue(root, ns.goal, {"cli": ns.cli})}, indent=2
+                )
+            )
+            return 0
+        if ns.action == "run-next":
+            item = queue_claim(root)
+            if not item:
+                print(json.dumps({"status": "EMPTY"}))
+                return 0
+            q_cli = str(item["payload"].get("cli") or ns.cli)
+            res = orchestrate_run(root, item["goal"], cli=q_cli)
+            queue_finish(
+                root,
+                item["task_id"],
+                "passed" if res.get("status") == "PASSED" else "failed",
+            )
+            print(json.dumps({"task_id": item["task_id"], "run": res}, indent=2))
+            return 0 if res.get("status") == "PASSED" else 1
 
     return 1
 

@@ -30,27 +30,59 @@ def enqueue(root: Path, goal: str, payload: dict[str, Any] | None = None) -> str
     task_id = f"task-{uuid.uuid4().hex[:10]}"
     now = time.time()
     with closing(connect(root)) as conn, conn:
-        conn.execute("INSERT INTO task_queue VALUES (?, ?, 'queued', ?, '{}', NULL, ?)", (task_id, goal, json.dumps(payload or {}), now))
+        conn.execute(
+            "INSERT INTO task_queue VALUES (?, ?, 'queued', ?, '{}', NULL, ?)",
+            (task_id, goal, json.dumps(payload or {}), now),
+        )
     return task_id
 
 
 def claim(root: Path) -> dict[str, Any] | None:
     _init(root)
-    with closing(connect(root)) as conn, conn:
-        row = conn.execute("SELECT * FROM task_queue WHERE status='queued' ORDER BY updated_at LIMIT 1").fetchone()
+    conn = connect(root)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT * FROM task_queue WHERE status='queued' ORDER BY updated_at LIMIT 1"
+        ).fetchone()
         if not row:
+            conn.rollback()
             return None
         now = time.time()
-        conn.execute("UPDATE task_queue SET status='running', claimed_at=?, updated_at=? WHERE task_id=?", (now, now, row["task_id"]))
+        conn.execute(
+            "UPDATE task_queue SET status='running', claimed_at=?, updated_at=? WHERE task_id=?",
+            (now, now, row["task_id"]),
+        )
+        conn.commit()
         result = dict(row)
-        result.update(status="running", claimed_at=now, payload=json.loads(row["payload"]), checkpoint=json.loads(row["checkpoint"]))
+        result.update(
+            status="running",
+            claimed_at=now,
+            payload=json.loads(row["payload"]),
+            checkpoint=json.loads(row["checkpoint"]),
+        )
         return result
+    finally:
+        conn.close()
+
+
+def list_queue(root: Path, limit: int = 20) -> list[dict[str, Any]]:
+    _init(root)
+    with closing(connect(root)) as conn:
+        rows = conn.execute(
+            "SELECT task_id, goal, status, updated_at FROM task_queue ORDER BY updated_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]
 
 
 def checkpoint(root: Path, task_id: str, data: dict[str, Any]) -> bool:
     _init(root)
     with closing(connect(root)) as conn, conn:
-        result = conn.execute("UPDATE task_queue SET checkpoint=?, updated_at=? WHERE task_id=? AND status='running'", (json.dumps(data), time.time(), task_id))
+        result = conn.execute(
+            "UPDATE task_queue SET checkpoint=?, updated_at=? WHERE task_id=? AND status='running'",
+            (json.dumps(data), time.time(), task_id),
+        )
         return result.rowcount == 1
 
 
@@ -59,6 +91,8 @@ def finish(root: Path, task_id: str, status: str = "passed") -> bool:
         raise ValueError(status)
     _init(root)
     with closing(connect(root)) as conn, conn:
-        result = conn.execute("UPDATE task_queue SET status=?, updated_at=? WHERE task_id=?", (status, time.time(), task_id))
+        result = conn.execute(
+            "UPDATE task_queue SET status=?, updated_at=? WHERE task_id=?",
+            (status, time.time(), task_id),
+        )
         return result.rowcount == 1
-
