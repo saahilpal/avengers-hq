@@ -14,7 +14,7 @@ AMPLIFICATION_VERSION = "1"
 
 def is_trivial(goal: str) -> bool:
     words = re.findall(r"[a-z0-9]+", goal.lower())
-    return len(words) <= 10 and not any(word in words for word in ("security", "deploy", "migrate", "research", "parallel", "production"))
+    return len(words) <= 16 and not any(word in words for word in ("security", "deploy", "migrate", "research", "parallel", "production"))
 
 
 def amplify_goal(goal: str) -> dict[str, Any]:
