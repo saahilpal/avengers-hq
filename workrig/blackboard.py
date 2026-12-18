@@ -55,6 +55,16 @@ CREATE TABLE IF NOT EXISTS scorecard (
   created_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS run_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL,
+  subtask_id TEXT DEFAULT '',
+  phase TEXT NOT NULL,
+  status TEXT NOT NULL,
+  payload TEXT NOT NULL DEFAULT '{}',
+  created_at REAL NOT NULL
+);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS lessons_fts USING fts5(
   id UNINDEXED,
   text,
@@ -180,6 +190,44 @@ def record_scorecard(
                 int(time.time()),
             ),
         )
+
+
+def append_event(
+    repo_root: Path,
+    run_id: str,
+    phase: str,
+    status: str,
+    payload: dict[str, Any] | None = None,
+    subtask_id: str = "",
+) -> None:
+    """Persist a redacted, append-only lifecycle event for observability and resume."""
+    with closing(connect(repo_root)) as conn, conn:
+        conn.execute(
+            """INSERT INTO run_events
+               (run_id, subtask_id, phase, status, payload, created_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (
+                run_id,
+                subtask_id,
+                phase,
+                status,
+                json.dumps(payload or {}, sort_keys=True),
+                time.time(),
+            ),
+        )
+
+
+def list_events(repo_root: Path, run_id: str, limit: int = 100) -> list[dict[str, Any]]:
+    """Return recent lifecycle events without exposing prompts or tool output."""
+    with closing(connect(repo_root)) as conn:
+        rows = conn.execute(
+            """SELECT id, run_id, subtask_id, phase, status, payload, created_at
+               FROM run_events WHERE run_id = ? ORDER BY id DESC LIMIT ?""",
+            (run_id, max(1, min(limit, 1000))),
+        ).fetchall()
+    return [
+        {**dict(row), "payload": json.loads(row["payload"])} for row in rows
+    ]
 
 
 def get_run_briefing(

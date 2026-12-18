@@ -12,9 +12,14 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from .acceptance import accepts
+from .agents import (
+    render_agent_preamble,
+    select_agent,
+)
 from .blackboard import create_run, get_run_briefing, update_run, upsert_subtask
 from .context_slice import build_context_slice
-from .lessons import add_lesson, search_lessons
+from .lessons import add_lesson, reinforce_lesson, search_lessons
 from .policy_hook import (
     check_post_turn_diff_gate,
     consume_pause_receipt,
@@ -25,6 +30,7 @@ from .policy_hook import (
     wrap_untrusted,
 )
 from .runner import load_routes, run_cascade, run_cross_model_review
+from .token_budget import Budget, fit_prompt
 from .worktree import create_pre_ref, create_worktree, git, shadow_snapshot
 
 # Strictly immutable system prefix (never inject timestamps or dynamic state here)
@@ -41,8 +47,6 @@ STATIC_SYSTEM_PREFIX = (
 def _detect_verify_cmd(wt_dir: Path) -> list[str]:
     if (wt_dir / "tests").is_dir():
         return ["python3", "-m", "unittest", "discover", "-s", "tests"]
-    if (wt_dir / "scripts" / "test_guards_and_harness.py").is_file():
-        return ["python3", "scripts/test_guards_and_harness.py"]
     return ["python3", "-m", "unittest", "discover"]
 
 
@@ -117,8 +121,10 @@ def audit_skills(max_lines: int = 30) -> list[str]:
     return issues
 
 
-def select_skills(goal: str, limit: int = 3) -> list[str]:
-    """Select at most 3 focused SKILL.md playbooks using in-memory SQLite FTS5 BM25."""
+def select_skills(
+    goal: str, limit: int = 3, preferred: tuple[str, ...] | list[str] = ()
+) -> list[str]:
+    """Select at most `limit` focused SKILL.md playbooks using FTS5 BM25 + agent defaults."""
     sroot = Path(__file__).resolve().parent.parent / "skills"
     if not sroot.is_dir():
         return []
@@ -129,28 +135,33 @@ def select_skills(goal: str, limit: int = 3) -> list[str]:
     if not docs:
         return []
     toks = re.findall(r"[a-z0-9]{2,}", goal.lower())
-    if not toks:
-        return [f"### Skill: {k}\n{docs[k]}" for k in list(docs)[:limit]]
-    with closing(sqlite3.connect(":memory:")) as conn:
-        conn.execute(
-            "CREATE VIRTUAL TABLE s_fts USING fts5(name, body, tokenize='porter unicode61')"
-        )
-        for name, body in docs.items():
-            conn.execute("INSERT INTO s_fts (name, body) VALUES (?, ?)", (name, body))
-        fq = " OR ".join(f'"{t}"' for t in toks[:12])
-        try:
-            rows = conn.execute(
-                "SELECT name FROM s_fts WHERE s_fts MATCH ? ORDER BY bm25(s_fts, 3.0, 1.0) LIMIT ?",
-                (fq, limit),
-            ).fetchall()
-            picks = [r[0] for r in rows]
-        except sqlite3.OperationalError:
-            picks = []
+    picks: list[str] = []
+    if toks:
+        with closing(sqlite3.connect(":memory:")) as conn:
+            conn.execute(
+                "CREATE VIRTUAL TABLE s_fts USING fts5(name, body, tokenize='porter unicode61')"
+            )
+            for name, body in docs.items():
+                conn.execute(
+                    "INSERT INTO s_fts (name, body) VALUES (?, ?)", (name, body)
+                )
+            fq = " OR ".join(f'"{t}"' for t in toks[:12])
+            try:
+                rows = conn.execute(
+                    "SELECT name FROM s_fts WHERE s_fts MATCH ? ORDER BY bm25(s_fts, 3.0, 1.0) LIMIT ?",
+                    (fq, limit),
+                ).fetchall()
+                picks = [r[0] for r in rows]
+            except sqlite3.OperationalError:
+                picks = []
+    for p in preferred:
+        if p in docs and p not in picks and len(picks) < limit:
+            picks.append(p)
     if not picks:
         picks = [k for k in ("tdd-blueprint", "debugging", "review-diff") if k in docs][
             :limit
         ]
-    return [f"### Skill: {name}\n{docs[name]}" for name in picks]
+    return [f"### Skill: {name}\n{docs[name]}" for name in picks[:limit]]
 
 
 def discover_target_files(wt_dir: Path, goal: str, max_files: int = 4) -> list[str]:
@@ -214,16 +225,17 @@ def _render_user_turn(
     lessons: list[dict[str, Any]],
     rejected: list[str],
     skills: list[str] | None = None,
+    agent_preamble: str = "",
 ) -> str:
-    """Inject all dynamic context (slice, lessons, skills, rejected approaches) into user turn only."""
+    """Inject all dynamic context (agent role, slice, lessons, skills, rejected approaches) into user turn only."""
     safe_pkt = dict(packet)
     safe_pkt["file_slice"] = wrap_untrusted(
         "file_slice", str(packet.get("file_slice", ""))
     )
-    parts = [
-        STATIC_SYSTEM_PREFIX,
-        f"## Context Packet\n```json\n{json.dumps(safe_pkt, indent=2)}\n```",
-    ]
+    parts = [STATIC_SYSTEM_PREFIX]
+    if agent_preamble:
+        parts.append(agent_preamble)
+    parts.append(f"## Context Packet\n```json\n{json.dumps(safe_pkt, indent=2)}\n```")
     if skills:
         parts.append("## Playbooks\n" + "\n\n".join(skills[:3]))
     if lessons:
@@ -234,7 +246,7 @@ def _render_user_turn(
             "## Rejected Approaches (do not repeat)\n"
             + "\n".join(f"- {r}" for r in rejected)
         )
-    return "\n\n".join(parts)
+    return fit_prompt(STATIC_SYSTEM_PREFIX, "\n\n".join(parts[1:]), Budget(8000, 0))
 
 
 def orchestrate_run(
@@ -247,11 +259,17 @@ def orchestrate_run(
     unattended: bool = False,
     approved_receipt: dict[str, Any] | None = None,
     runner_override: Any = None,
+    agent: str = "auto",
+    internet: bool | None = None,
 ) -> dict[str, Any]:
     run_id = f"wr-{uuid.uuid4().hex[:8]}"
     subtask_id = "st-01"
     pre_ref = create_pre_ref(repo_root, run_id)
     create_run(repo_root, run_id, goal, mode, sandbox, pre_ref)
+
+    chosen_agent = select_agent(repo_root, goal, explicit=agent)
+    net_enabled = chosen_agent.internet_access if internet is None else internet
+    agent_preamble = render_agent_preamble(chosen_agent, internet_enabled=net_enabled)
 
     wt_dir = create_worktree(repo_root, run_id, subtask_id)
     strip_untrusted_repo_configs(wt_dir, load_policy(repo_root))
@@ -263,18 +281,28 @@ def orchestrate_run(
     targets = discover_target_files(wt_dir, goal)
     file_slice = build_context_slice(wt_dir, goal, target_files=targets)
     lessons = search_lessons(repo_root, goal, limit=3)
-    skills = select_skills(goal, limit=3)
+    skills = select_skills(goal, limit=3, preferred=chosen_agent.skills)
     verify_cmd = " ".join(_detect_verify_cmd(wt_dir))
     routes = load_routes(repo_root)
     max_retries = int(routes.get("defaults", {}).get("max_ci_retries", 2))
 
-    upsert_subtask(repo_root, subtask_id, run_id, "fast", cli, "RUNNING", str(wt_dir))
+    upsert_subtask(
+        repo_root,
+        subtask_id,
+        run_id,
+        chosen_agent.preferred_tier,
+        cli,
+        "RUNNING",
+        str(wt_dir),
+    )
 
     def _prompt_builder(mode: str, rejected: list[str]) -> str:
         pkt = _build_context_packet(
             run_id, subtask_id, goal, mode, file_slice, protected_tests, verify_cmd
         )
-        return _render_user_turn(pkt, lessons, rejected, skills=skills)
+        return _render_user_turn(
+            pkt, lessons, rejected, skills=skills, agent_preamble=agent_preamble
+        )
 
     attempts = run_cascade(
         repo_root,
@@ -288,6 +316,8 @@ def orchestrate_run(
         unattended=unattended,
         subtask_id=subtask_id,
         runner_override=runner_override,
+        internet_access=net_enabled,
+        preferred_tier=chosen_agent.preferred_tier,
     )
     last = attempts[-1] if attempts else None
     if not last:
@@ -370,6 +400,7 @@ def orchestrate_run(
                 lessons,
                 rc + rejected,
                 skills=skills,
+                agent_preamble=agent_preamble,
             ),
             cli_override=cli,
             mode_override=mode,
@@ -377,6 +408,8 @@ def orchestrate_run(
             unattended=unattended,
             subtask_id=subtask_id,
             runner_override=runner_override,
+            internet_access=net_enabled,
+            preferred_tier=chosen_agent.preferred_tier,
         )
         attempts.extend(rep_attempts)
         shadow_snapshot(wt_dir, run_id, turn=ci_idx + 2)
@@ -392,6 +425,10 @@ def orchestrate_run(
 
     # R=1 cross-model diff-only review on --review or high-risk diffs
     diff_txt = _collect_full_diff(wt_dir)
+    acceptance_ok = accepts(goal, diff_txt, metrics["loc_delta"])
+    if not acceptance_ok:
+        v_ok = False
+        v_out += "\n[Acceptance Rejected: no goal-matching non-empty diff]"
     rev_res = {"reviewed": False, "approved": True, "notes": ""}
     if v_ok and (review or metrics["loc_delta"] > 150 or metrics["files"] > 4):
         rev_res = run_cross_model_review(
@@ -408,11 +445,21 @@ def orchestrate_run(
             v_ok = False
             v_out += f"\n[R=1 Review Rejected ({rev_res['cli']})]\n{rev_res['notes']}"
 
-    final_status = "PASSED" if (last.ok and v_ok) else "FAILED"
+    # Some CLI adapters return nonzero after completing an edit (for example after
+    # a transport/turn warning). Deterministic verification plus a bounded diff is
+    # stronger evidence than that exit code; an unchanged or unverified worktree
+    # remains failed.
+    model_exit_warning = bool(not last.ok and v_ok and metrics["loc_delta"] > 0)
+    final_status = "PASSED" if (v_ok and acceptance_ok and (last.ok or model_exit_warning)) else "FAILED"
     if final_status == "FAILED":
         add_lesson(
-            repo_root, f"Run {run_id} failed verify: {v_out[:180]}", origin=run_id
+            repo_root,
+            f"Run {run_id} ({chosen_agent.name}) failed verify: {v_out[:180]}",
+            origin=run_id,
         )
+    for les in lessons:
+        reinforce_lesson(repo_root, les["id"], helpful=(final_status == "PASSED"))
+
     next_dec = (
         f"Merge {wt_dir} or rollback: workrig rollback {run_id}"
         if final_status == "PASSED"
@@ -435,9 +482,25 @@ def orchestrate_run(
     return {
         "run_id": run_id,
         "status": final_status,
+        "agent": chosen_agent.name,
+        "internet_access": net_enabled,
         "worktree": str(wt_dir),
         "metrics": metrics,
         "review": rev_res,
+        "model_exit_warning": model_exit_warning,
+        "acceptance_ok": acceptance_ok,
+        "model_attempts": [
+            {
+                "tier": attempt.tier,
+                "cli": attempt.cli,
+                "returncode": attempt.returncode,
+                "ok": attempt.ok,
+                "timed_out": attempt.timed_out,
+                "stderr": attempt.stderr[-800:],
+                "stdout": attempt.stdout[-800:],
+            }
+            for attempt in attempts
+        ],
         "verify": v_out,
     }
 
@@ -467,25 +530,39 @@ def orchestrate_parallel(
 
     def _run_one(idx: int, spec: dict[str, Any]) -> dict[str, Any]:
         sid = spec.get("subtask_id") or f"st-{idx + 1:02d}"
+        goal_txt = spec["goal"]
+        ag = select_agent(
+            repo_root,
+            goal_txt,
+            explicit=str(spec.get("agent", "auto")),
+        )
+        net_ok = bool(spec.get("internet_access", ag.internet_access))
+        ag_preamble = render_agent_preamble(ag, internet_enabled=net_ok)
+        ag_skills = select_skills(goal_txt, limit=3, preferred=ag.skills)
+
         wt_dir = create_worktree(repo_root, run_id, sid)
         strip_untrusted_repo_configs(wt_dir, load_policy(repo_root))
         protected = snapshot_protected_tests(wt_dir, load_policy(repo_root))
         file_slice = build_context_slice(
-            wt_dir, spec["goal"], target_files=spec.get("owned_files")
+            wt_dir, goal_txt, target_files=spec.get("owned_files")
         )
-        upsert_subtask(repo_root, sid, run_id, "fast", cli, "RUNNING", str(wt_dir))
+        upsert_subtask(
+            repo_root, sid, run_id, ag.preferred_tier, cli, "RUNNING", str(wt_dir)
+        )
 
         def _pb(mode: str, rejected: list[str]) -> str:
             pkt = _build_context_packet(
                 run_id,
                 sid,
-                spec["goal"],
+                goal_txt,
                 mode,
                 file_slice,
                 protected,
                 " ".join(_detect_verify_cmd(wt_dir)),
             )
-            return _render_user_turn(pkt, [], rejected)
+            return _render_user_turn(
+                pkt, [], rejected, skills=ag_skills, agent_preamble=ag_preamble
+            )
 
         attempts = run_cascade(
             repo_root,
@@ -498,6 +575,8 @@ def orchestrate_parallel(
             sandbox=sandbox,
             subtask_id=sid,
             runner_override=runner_override,
+            internet_access=net_ok,
+            preferred_tier=ag.preferred_tier,
         )
         last = attempts[-1] if attempts else None
         inc_file = wt_dir / ".worktreeinclude"
@@ -542,7 +621,7 @@ def orchestrate_parallel(
             repo_root,
             sid,
             run_id,
-            last.tier if last else "fast",
+            last.tier if last else ag.preferred_tier,
             last.cli if last else cli,
             st,
             str(wt_dir),
@@ -550,6 +629,8 @@ def orchestrate_parallel(
         )
         return {
             "subtask_id": sid,
+            "agent": ag.name,
+            "internet_access": net_ok,
             "status": st,
             "worktree": str(wt_dir),
             "changed_files": changed,

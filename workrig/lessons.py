@@ -126,13 +126,28 @@ def prune_lessons(repo_root: Path) -> int:
 
 
 def promote_lesson(repo_root: Path, lesson_id: str) -> bool:
+    return reinforce_lesson(repo_root, lesson_id, helpful=True)
+
+
+def reinforce_lesson(repo_root: Path, lesson_id: str, helpful: bool = True) -> bool:
+    """Update helpful/harmful reinforcement counters; auto-drop chronically harmful lessons."""
     rows = load_lessons(repo_root, include_expired=True)
     updated = False
+    kept: list[dict[str, Any]] = []
     for r in rows:
         if r["id"] == lesson_id:
-            r["helpful"] = int(r.get("helpful", 0)) + 1
-            r["expires_at"] = int(time.time()) + TTL_SECONDS
             updated = True
+            if helpful:
+                r["helpful"] = int(r.get("helpful", 0)) + 1
+                r["expires_at"] = int(time.time()) + TTL_SECONDS
+                kept.append(r)
+            else:
+                r["harmful"] = int(r.get("harmful", 0)) + 1
+                if r["harmful"] >= 3 and r["harmful"] > int(r.get("helpful", 0)):
+                    continue  # Auto-prune consistently harmful lesson
+                kept.append(r)
+        else:
+            kept.append(r)
     if updated:
-        _write_lessons(repo_root, rows)
+        _write_lessons(repo_root, kept)
     return updated

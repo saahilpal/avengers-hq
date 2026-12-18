@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import time
@@ -11,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .blackboard import (
+    append_event,
     get_run_briefing,
     record_scorecard,
     update_run,
@@ -35,6 +37,7 @@ class RunAttempt:
     returncode: int
     elapsed_s: float
     timed_out: bool = False
+    usage: dict[str, int] | None = None
 
 
 def load_routes(repo_root: Path | None = None) -> dict[str, Any]:
@@ -61,9 +64,10 @@ def detect_cli_model(cli: str, configured: str = "", effort: str = "medium") -> 
     if configured:
         return configured
     if cli == "agy" and shutil.which("agy"):
-        p = subprocess.run(
-            ["agy", "models"], check=False, text=True, capture_output=True, timeout=10
-        )
+        try:
+            p = subprocess.run(["agy", "models"], check=False, text=True, capture_output=True, timeout=10)
+        except subprocess.TimeoutExpired:
+            return ""
         models = [
             ln.split("\t", 1)[0].strip() for ln in p.stdout.splitlines() if "\t" in ln
         ]
@@ -80,6 +84,12 @@ def detect_cli_model(cli: str, configured: str = "", effort: str = "medium") -> 
             except (OSError, tomllib.TOMLDecodeError):
                 return ""
     return ""
+
+
+def parse_usage(stdout: str, stderr: str) -> dict[str, int] | None:
+    text = f"{stdout}\n{stderr}"
+    match = re.search(r"(?:tokens used|total tokens)\s*[:\n ]+([0-9][0-9,]*)", text, re.IGNORECASE)
+    return {"total_tokens": int(match.group(1).replace(",", ""))} if match else None
 
 
 def write_claude_hook_settings(wt_dir: Path) -> Path:
@@ -115,6 +125,7 @@ def build_cli_command(
     sandbox: str = "seatbelt",
     settings_path: Path | None = None,
     max_turns: int = 0,
+    internet_access: bool = False,
 ) -> list[str]:
     if cli == "agy":
         cmd = [
@@ -124,16 +135,21 @@ def build_cli_command(
             "--effort",
             effort,
             "--mode",
-            "auto",
+            "accept-edits",
+            "--no-server",
         ]
-        if sandbox == "seatbelt":
-            cmd.append("--sandbox")
+        if sandbox == "seatbelt" and not internet_access:
+            cmd.extend(["--sandbox", "--dangerously-skip-permissions"])
         if model:
             cmd.extend(["--model", model])
         cmd.extend(["-p", prompt])
         return cmd
     if cli == "codex":
-        sb = "workspace-write" if sandbox == "seatbelt" else "danger-full-access"
+        sb = (
+            "danger-full-access"
+            if (sandbox != "seatbelt" or internet_access)
+            else "workspace-write"
+        )
         cmd = ["codex", "exec", "-s", sb, "-c", f'model_reasoning_effort="{effort}"']
         if model:
             cmd.extend(["-m", model])
@@ -187,11 +203,13 @@ def invoke_cli_subprocess(
     subtask_id: str = "st-01",
     max_turns: int = 0,
     cmd_override: list[str] | None = None,
+    internet_access: bool = False,
 ) -> RunAttempt:
     pol = load_policy(repo_root)
     env = build_clean_env(pol)
     env["WORKRIG_WORKTREE"] = str(wt_dir)
     env["WORKRIG_RUN_ID"] = run_id
+    env["WORKRIG_INTERNET_ACCESS"] = "1" if internet_access else "0"
     settings_path = write_claude_hook_settings(wt_dir) if cli == "claude" else None
     cmd = cmd_override or build_cli_command(
         cli,
@@ -201,6 +219,7 @@ def invoke_cli_subprocess(
         sandbox=sandbox,
         settings_path=settings_path,
         max_turns=max_turns,
+        internet_access=internet_access,
     )
     cmd = wrap_sandbox_and_unattended(
         cmd, sandbox=sandbox, unattended=unattended, wt_dir=wt_dir
@@ -230,10 +249,17 @@ def invoke_cli_subprocess(
             stderr=err,
             returncode=proc.returncode,
             elapsed_s=elapsed,
+            usage=parse_usage(out, err),
         )
     except subprocess.TimeoutExpired:
         kill_process_group(proc.pid)
-        out, err = proc.communicate()
+        if proc.poll() is None:
+            proc.kill()
+        try:
+            out, err = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            out, err = proc.communicate()
         return RunAttempt(
             ok=False,
             tier="",
@@ -244,6 +270,7 @@ def invoke_cli_subprocess(
             returncode=124,
             elapsed_s=round(time.time() - t0, 3),
             timed_out=True,
+            usage=parse_usage(out or "", err or ""),
         )
 
 
@@ -259,15 +286,22 @@ def run_cascade(
     unattended: bool = False,
     subtask_id: str = "st-01",
     runner_override: Any = None,
+    internet_access: bool = False,
+    preferred_tier: str | None = None,
 ) -> list[RunAttempt]:
     """Cold-restart cascade: fast tier first; on timeout/failure, cold-restart on frontier."""
     routes = load_routes(repo_root)
     defaults = routes.get("defaults", {})
-    order = defaults.get("cascade_order", ["fast", "frontier"])
+    order = list(defaults.get("cascade_order", ["fast", "frontier"]))
+    if preferred_tier and preferred_tier in order:
+        order = [preferred_tier, *[t for t in order if t != preferred_tier]]
     hard_usd_cap = float(defaults.get("hard_usd_cap", 2.00))
     tiers = routes.get("tiers", {})
     attempts: list[RunAttempt] = []
     rejected: list[str] = []
+    timeout_count = 0
+    fallback_cli: str | None = None
+    switched = False
 
     for tier in order:
         brief = get_run_briefing(repo_root, run_id)
@@ -286,14 +320,15 @@ def run_cascade(
                 )
             )
             break
-        tcfg = tiers.get(tier, {})
-        cli = resolve_available_cli(
-            cli_override if cli_override != "auto" else tcfg.get("cli", "auto")
-        ) or (str(tcfg.get("cli", "agy")) if runner_override else None)
+        tcfg = tiers.get("frontier" if tier == "fallback" else tier, {})
+        preferred_cli = fallback_cli if tier == "fallback" else (cli_override if cli_override != "auto" else tcfg.get("cli", "auto"))
+        cli = resolve_available_cli(preferred_cli) or (str(tcfg.get("cli", "agy")) if runner_override else None)
         if not cli:
             continue
         effort = str(tcfg.get("effort", "medium"))
         model = detect_cli_model(cli, str(tcfg.get("model", "")), effort=effort)
+        if cli == "agy" and model.endswith("-low"):
+            effort = "low"
         mode = (
             tcfg.get("harness_mode", "heavy")
             if mode_override == "auto"
@@ -321,10 +356,14 @@ def run_cascade(
                 unattended=unattended,
                 subtask_id=subtask_id,
                 max_turns=max_turns,
+                internet_access=internet_access,
             )
         att.tier = tier
         attempts.append(att)
         tokens = max(1, (len(prompt) + len(att.stdout)) // 4)
+        measurement_source = "provider" if att.usage else "heuristic"
+        if att.usage:
+            tokens = int(att.usage.get("total_tokens", tokens))
         rate = float(tcfg.get("usd_per_1k_tokens", 0.005))
         usd = round((tokens / 1000.0) * rate, 6)
         brief = get_run_briefing(repo_root, run_id)
@@ -340,8 +379,36 @@ def run_cascade(
             usd=usd,
             elapsed_s=att.elapsed_s,
         )
+        append_event(
+            repo_root,
+            run_id,
+            "model_attempt",
+            "passed" if att.ok else "failed",
+            {
+                "attempt": len(attempts),
+                "tier": tier,
+                "cli": cli,
+                "model": att.model,
+                "tokens": tokens,
+                "measurement_source": measurement_source,
+                "usd_estimate": usd,
+                "elapsed_s": att.elapsed_s,
+                "returncode": att.returncode,
+                "timed_out": att.timed_out,
+            },
+            subtask_id=subtask_id,
+        )
         if att.ok:
             break
+        if att.timed_out:
+            timeout_count += 1
+        if timeout_count >= 2 and not switched:
+            candidates = [candidate for candidate in ("claude", "codex", "agy") if candidate != cli and shutil.which(candidate)]
+            if candidates:
+                fallback_cli = candidates[0]
+                switched = True
+                order.append("fallback")
+                append_event(repo_root, run_id, "provider_switch", "fallback", {"from": cli, "to": fallback_cli, "reason": "two timeouts"}, subtask_id=subtask_id)
         err_snip = (att.stderr or att.stdout or "").strip()[:160].replace("\n", " ")
         rejected.append(
             f"{tier}/{cli}: exit={att.returncode} timeout={att.timed_out} {err_snip}"
