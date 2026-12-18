@@ -23,5 +23,5 @@ jobs:
         run: python -m pip install ruff==0.14.10
       - name: Lint & Deterministic Tests
         run: |
-          ruff check . --ignore E402
+          ruff check . --ignore E402,E731
           python3 -m unittest discover -s tests -v
